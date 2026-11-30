@@ -568,6 +568,42 @@ fn a_cook_that_turns_off_at_the_end_says_so_on_its_last_stage() {
 }
 
 #[test]
+fn turn_off_at_end_can_change_mid_cook_and_lasts_a_restart() {
+    let dir = TempDir::new();
+    let files = RecipeFiles::new(&dir.0);
+    let mut last = stage("cook");
+    last.timer_added = Some(true);
+    last.turn_off_at_end = Some(true);
+    let saved = files
+        .create(draft("Proof", vec![stage("cook"), last]))
+        .unwrap();
+
+    let mut store = LocalStore::new(dir.0.clone());
+    let extras = crate::runtime::types::CookExtras::from_stages(&saved.stages);
+    store
+        .cook_started("ios-cook", &saved.id, extras, ts("2026-10-15T18:00:00Z"))
+        .unwrap();
+    // Another cook's change is ignored; this cook's sticks, across a restart.
+    store.set_turn_off_at_end("other-cook", false).unwrap();
+    let last_stage = |store: &mut LocalStore| {
+        store
+            .current_cook(
+                Some(&oven_cook("ios-cook", 300)),
+                ts("2026-10-15T18:05:00Z"),
+            )
+            .unwrap()
+            .unwrap()
+            .stages[1]
+            .turn_off_at_end
+    };
+    assert_eq!(last_stage(&mut store), Some(true));
+    store.set_turn_off_at_end("ios-cook", false).unwrap();
+    assert_eq!(last_stage(&mut LocalStore::new(dir.0.clone())), None);
+    store.set_turn_off_at_end("ios-cook", true).unwrap();
+    assert_eq!(last_stage(&mut LocalStore::new(dir.0.clone())), Some(true));
+}
+
+#[test]
 fn a_waiting_stage_keeps_its_prompt_through_the_cook() {
     let dir = TempDir::new();
     let files = RecipeFiles::new(&dir.0);

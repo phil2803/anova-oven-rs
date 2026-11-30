@@ -92,11 +92,11 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
 - **Binary sensors:** connected, cooking, door, water tank empty, next step
   ready, descale required, problem (the oven's fault flags, listed in its
   `faults` attribute).
-- **Selects:** recipe, set mode and set heating elements (the running
-  cook), and the manual cook's mode, heating elements, preheat, how it ends
-  and what happens at the end. Set heating elements shows the last choice
-  sent: the oven reports which elements are heating at the moment, not the
-  stage's choice.
+- **Selects:** recipe, set mode, set heating elements and set at the end
+  (the running cook), and the manual cook's mode, heating elements, preheat,
+  how it ends and what happens at the end. Set heating elements shows the
+  last choice sent: the oven reports which elements are heating at the
+  moment, not the stage's choice.
 - **Numbers:** set temperature, set timer and set steam (the running cook),
   the manual cook's temperature, steam, timer and probe target, and start in
   minutes.

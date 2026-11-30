@@ -975,6 +975,40 @@
     "state_topic": "anova/oven/recipe/selected",
     "unique_id": "anova_oven_recipe"
   },
+  "homeassistant/select/anova_oven/set_at_end/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "command_topic": "anova/oven/cmd/at_end",
+    "default_entity_id": "select.anova_oven_set_at_end",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "has_entity_name": true,
+    "name": "Set at the end",
+    "optimistic": true,
+    "options": [
+      "Keep holding",
+      "Turn the oven off"
+    ],
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "unique_id": "anova_oven_set_at_end"
+  },
   "homeassistant/select/anova_oven/set_elements/config": {
     "availability": [
       {

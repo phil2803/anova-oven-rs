@@ -828,6 +828,19 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 "unit_of_measurement": "%",
             }),
         ),
+        // What the running cook does when it ends. Not in the state message,
+        // so it keeps the last choice sent.
+        local(
+            "select",
+            "set_at_end",
+            "Set at the end",
+            Needs::Oven,
+            json!({
+                "command_topic": topics.command("at_end"),
+                "optimistic": true,
+                "options": manual::AT_END,
+            }),
+        ),
     ]
 }
 
@@ -950,6 +963,7 @@ mod tests {
                 "homeassistant/number/anova_oven/set_temperature/config",
                 "homeassistant/number/anova_oven/set_timer/config",
                 "homeassistant/number/anova_oven/start_in_minutes/config",
+                "homeassistant/select/anova_oven/set_at_end/config",
                 "homeassistant/select/anova_oven/set_elements/config",
                 "homeassistant/select/anova_oven/set_mode/config",
                 "homeassistant/sensor/anova_oven/scheduled_recipe/config",

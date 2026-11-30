@@ -278,6 +278,17 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
             };
             CommandOutcome::reply_unit_with_effects(reply, result, effects)
         }
+        // Server-side only: nothing goes to the oven.
+        StateMachineCommand::Control {
+            request: ControlRequest::AtEnd { off },
+            reply,
+        } => {
+            let (result, effects) = match set_turn_off_at_end(state, off) {
+                Ok(effect) => (Ok(()), vec![effect]),
+                Err(e) => (Err(e), Vec::new()),
+            };
+            CommandOutcome::reply_unit_with_effects(reply, result, effects)
+        }
         StateMachineCommand::Control { request, reply } => {
             let (result, effects) = match control(state, &request) {
                 Ok(control) => {
@@ -765,10 +776,40 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
                 })
             }
         }
+        ControlRequest::AtEnd { .. } => {
+            unreachable!("handled by set_turn_off_at_end")
+        }
         ControlRequest::Lamp { .. } | ControlRequest::TemperatureUnit { .. } => {
             unreachable!("handled above")
         }
     }
+}
+
+/// Set the running cook's turn-off-at-end, kept on its last stage as a start
+/// sets it, and have the store journal it.
+fn set_turn_off_at_end(state: &mut SmState, off: bool) -> Result<SmEffect, SmError> {
+    if !state.local {
+        return Err(SmError::Unsupported(
+            "only available in local mode; the server stops the cook itself".into(),
+        ));
+    }
+    let cook_id = state
+        .oven_cook
+        .as_ref()
+        .filter(|_| state.status.as_ref().is_some_and(|s| s.is_cooking()))
+        .map(|c| c.cook_id.clone())
+        .ok_or(SmError::NotCooking)?;
+    let cook = state.current_cook.as_mut().ok_or(SmError::NotCooking)?;
+    let last = cook
+        .stages
+        .last_mut()
+        .ok_or_else(|| SmError::Conflict("the cook has no stages".into()))?;
+    last.turn_off_at_end = off.then_some(true);
+    info!(target: "sm", off, cook_id = %cook_id, "turn off at end set");
+    Ok(SmEffect::Store(StoreCommand::SetTurnOffAtEnd {
+        cook_id,
+        off,
+    }))
 }
 
 /// Send `control` to the oven, tracked under `name` until it's acked.
