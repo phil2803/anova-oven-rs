@@ -779,6 +779,54 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 "unit_of_measurement": "min",
             }),
         ),
+        // The running cook's bulb mode, heating elements and steam. The
+        // oven reports its mode and steam target, but only which elements
+        // are heating at the moment (they cycle), not the stage's choice,
+        // so that select keeps the last one sent.
+        local(
+            "select",
+            "set_mode",
+            "Set mode",
+            Needs::Oven,
+            json!({
+                "command_topic": topics.command("mode"),
+                "command_template": "{{ 'wet' if 'wet' in value else 'dry' }}",
+                "state_topic": topics.state(),
+                "value_template": format!(
+                    "{{{{ '{}' if value_json.temperature_bulbs_mode == 'wet' else '{}' }}}}",
+                    manual::MODES[1],
+                    manual::MODES[0]
+                ),
+                "options": manual::MODES,
+            }),
+        ),
+        local(
+            "select",
+            "set_elements",
+            "Set heating elements",
+            Needs::Oven,
+            json!({
+                "command_topic": topics.command("elements"),
+                "optimistic": true,
+                "options": manual::ELEMENTS,
+            }),
+        ),
+        local(
+            "number",
+            "set_steam",
+            "Set steam",
+            Needs::Oven,
+            json!({
+                "command_topic": topics.command("steam"),
+                "state_topic": topics.state(),
+                "value_template": "{% set s = value_json.get('steam_target_pct') %}{{ s | round(0) | int if s is not none else 'None' }}",
+                "min": 0,
+                "max": 100,
+                "step": 1,
+                "mode": "box",
+                "unit_of_measurement": "%",
+            }),
+        ),
     ]
 }
 
@@ -897,9 +945,12 @@ mod tests {
                 "homeassistant/button/anova_oven/start_in/config",
                 "homeassistant/button/anova_oven/start_scheduled_now/config",
                 "homeassistant/light/anova_oven/lamp/config",
+                "homeassistant/number/anova_oven/set_steam/config",
                 "homeassistant/number/anova_oven/set_temperature/config",
                 "homeassistant/number/anova_oven/set_timer/config",
                 "homeassistant/number/anova_oven/start_in_minutes/config",
+                "homeassistant/select/anova_oven/set_elements/config",
+                "homeassistant/select/anova_oven/set_mode/config",
                 "homeassistant/sensor/anova_oven/scheduled_recipe/config",
                 "homeassistant/sensor/anova_oven/scheduled_start/config",
                 "homeassistant/text/anova_oven/start_at_time/config",

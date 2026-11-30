@@ -821,6 +821,34 @@ fn control_request(name: &str, payload: &str) -> Result<ControlRequest, String> 
             }
             _ => Err(format!("temperature wants 25–250 °C, not `{payload}`")),
         },
+        "elements" => match manual::elements_on(payload) {
+            Some((top, rear, bottom)) => Ok(ControlRequest::Elements { top, rear, bottom }),
+            None => Err(format!(
+                "elements wants one of {}, not `{payload}`",
+                manual::ELEMENTS.join(", ")
+            )),
+        },
+        "mode" => {
+            let mut parts = payload.split_whitespace();
+            let mode = parts.next().unwrap_or_default().to_ascii_lowercase();
+            if mode != "wet" && mode != "dry" {
+                return Err(format!(
+                    "mode wants wet or dry (+ optional °C), not `{payload}`"
+                ));
+            }
+            let celsius = match parts.next() {
+                None => None,
+                Some(t) => match t.parse::<f32>() {
+                    Ok(c) if (25.0..=250.0).contains(&c) => Some(c),
+                    _ => return Err(format!("mode setpoint wants 25–250 °C, not `{t}`")),
+                },
+            };
+            Ok(ControlRequest::Mode { mode, celsius })
+        }
+        "steam" => match payload.parse::<f32>() {
+            Ok(pct) if (0.0..=100.0).contains(&pct) => Ok(ControlRequest::Steam { pct }),
+            _ => Err(format!("steam wants 0–100 %, not `{payload}`")),
+        },
         other => Err(format!("unknown command `{other}`")),
     }
 }
@@ -1109,6 +1137,35 @@ mod tests {
         assert!(control_request("lamp", "dim").is_err());
         assert!(control_request("timer", "0").is_err());
         assert!(control_request("bogus", "").is_err());
+        assert_eq!(
+            control_request("elements", "bottom + rear"),
+            Ok(ControlRequest::Elements {
+                top: false,
+                rear: true,
+                bottom: true
+            })
+        );
+        assert_eq!(
+            control_request("steam", "30"),
+            Ok(ControlRequest::Steam { pct: 30.0 })
+        );
+        assert!(control_request("elements", "Top + rear + bottom").is_err());
+        assert!(control_request("steam", "101").is_err());
+        assert_eq!(
+            control_request("mode", "WET 65"),
+            Ok(ControlRequest::Mode {
+                mode: "wet".into(),
+                celsius: Some(65.0)
+            })
+        );
+        assert_eq!(
+            control_request("mode", "dry"),
+            Ok(ControlRequest::Mode {
+                mode: "dry".into(),
+                celsius: None
+            })
+        );
+        assert!(control_request("mode", "steam").is_err());
     }
 
     #[test]

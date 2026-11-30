@@ -231,7 +231,8 @@ as one text frame. The `id` should be unique: it is what comes back in
 | `CMD_APO_SET_TIMER` | `{"initial": 60}` | Restarts the running countdown from 60s and updates the stage's stored `timer.initial`. |
 | `CMD_APO_SET_TEMPERATURE_BULBS` | `{"mode": "dry", "dry": {"setpoint": {...}}}` | Changes the setpoint, in the stored stage too. |
 | `CMD_APO_SET_PROBE` | `{"setpoint": {"celsius": 55, "fahrenheit": 131}}` | Stored as the stage's `temperatureProbe`. No probe was attached. The target is **dropped** when the preheat moves to the cook stage (gone from `nodes.temperatureProbe`), and `UPDATE_COOK_STAGES` removed it from the stored preheat because the replacement list lacked it. |
-| `CMD_APO_SET_HEATING_ELEMENTS` | `{"top": {"on": true}, "rear": {...}, "bottom": {...}}` | Stored in the active stage. |
+| `CMD_APO_SET_HEATING_ELEMENTS` | `{"top": {"on": true}, "rear": {...}, "bottom": {...}}` | Stored in the active stage. Mid-cook through `/elements` (APO v1, firmware 2.1.16), the oven switched to the new elements and carried on. |
+| `CMD_APO_SET_STEAM_GENERATORS` | `{"mode": "steam-percentage", "steamPercentage": {"setpoint": 30}}`, the shape of a stage's `steamGenerators` | Mid-cook through `/steam` (APO v1, firmware 2.1.16): the oven took the new steam setting and carried on. |
 | `CMD_APO_SET_VENT` | `{"open": true}` | `vent.open` followed within 10s and went back to the stage's value when told to close. |
 | `CMD_APO_SET_FAN` | `{"speed": 50}` | Acked, but refused: the oven logged `Fan speed of 50% is not valid (rear element is on)...` and kept 100%. A firmware rule (the rear element needs full fan), not an ignored command. A lower speed with only the top or bottom element on is untested. |
 | `CMD_APO_SET_LAMP` | `{"on": true}` | Worked mid-cook in both directions. Idle: no effect (`lamp.on` stayed `false`). |
@@ -241,7 +242,11 @@ as one text frame. The `id` should be unique: it is what comes back in
 | `CMD_APO_SET_TIME_ZONE` | see `timezone` | Acked and applied to the oven's clock. |
 | `CMD_APO_REQUEST_DIAGNOSTIC` | `{"command": "reset-reason"}` | Answered with `diagnostic`. |
 
-Not tried: `CMD_APO_SET_STEAM_GENERATORS`, `_START_DESCALE`, `_ABORT_DESCALE`,
+`CMD_APO_SET_TEMPERATURE_BULBS` with the other mode (`/mode`, dry to wet
+bulb at 100 °C or less) switched a running cook to sous vide (APO v1,
+firmware 2.1.16).
+
+Not tried: `_START_DESCALE`, `_ABORT_DESCALE`,
 `_OTA`, `_UPDATE_COOK_STAGE` (singular), `_SET_REPORT_STATE_RATE_DEFAULT`.
 
 **Lamp preference takes `{"on": bool}`, not `{"preference": "on"|"off"}`.**

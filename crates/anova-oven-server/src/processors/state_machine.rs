@@ -667,6 +667,52 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
             Ok(update_cook_stages(&stages))
         }
         ControlRequest::Timer { secs } => Ok(OvenControl::SetTimer { secs: *secs }),
+        ControlRequest::Elements { top, rear, bottom } if in_preheat => {
+            let mut stages = cook.raw_stages.clone();
+            stages[active] =
+                crate::protocol::stages::with_elements(&stages[active], *top, *rear, *bottom);
+            Ok(update_cook_stages(&stages))
+        }
+        ControlRequest::Elements { top, rear, bottom } => Ok(OvenControl::SetHeatingElements {
+            payload: crate::protocol::stages::heating_elements_payload(*top, *rear, *bottom),
+        }),
+        ControlRequest::Steam { pct } if in_preheat => {
+            let mut stages = cook.raw_stages.clone();
+            stages[active] = crate::protocol::stages::with_steam(&stages[active], *pct);
+            Ok(update_cook_stages(&stages))
+        }
+        ControlRequest::Steam { pct } => Ok(OvenControl::SetSteamGenerators {
+            payload: crate::protocol::stages::steam_generators_payload(
+                &cook.raw_stages[active],
+                *pct,
+            ),
+        }),
+        ControlRequest::Mode { mode, celsius } => {
+            let current = if status.temperature_bulbs_mode == "wet" {
+                status.wet_target_temperature_c
+            } else {
+                status.target_temperature_c
+            };
+            let celsius = celsius.or(current).ok_or_else(|| {
+                SmError::Conflict("no setpoint to keep; send one, e.g. `wet 65`".into())
+            })?;
+            if mode == "wet" && celsius > 100.0 {
+                return Err(SmError::Conflict(format!(
+                    "sous vide (wet bulb) goes up to 100 °C, not {celsius}"
+                )));
+            }
+            if in_preheat {
+                let mut stages = cook.raw_stages.clone();
+                stages[active] =
+                    crate::protocol::stages::with_bulbs_mode(&stages[active], mode, celsius);
+                Ok(update_cook_stages(&stages))
+            } else {
+                Ok(OvenControl::SetTemperatureBulbs {
+                    mode: mode.clone(),
+                    celsius,
+                })
+            }
+        }
         ControlRequest::Lamp { .. } | ControlRequest::TemperatureUnit { .. } => {
             unreachable!("handled above")
         }

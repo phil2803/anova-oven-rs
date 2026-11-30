@@ -33,6 +33,13 @@ const ELEMENTS_ON: [(bool, bool, bool); 6] = [
     (false, true, true),
     (true, false, true),
 ];
+/// `(top, rear, bottom)` for an `ELEMENTS` name.
+pub fn elements_on(name: &str) -> Option<(bool, bool, bool)> {
+    ELEMENTS
+        .iter()
+        .position(|e| e.eq_ignore_ascii_case(name.trim()))
+        .map(|i| ELEMENTS_ON[i])
+}
 pub const PREHEATS: [&str; 3] = [
     "No preheat",
     "Preheat, then wait for me",

@@ -70,6 +70,9 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/timer", routing::post(handle_timer))
         .route("/temperature", routing::post(handle_temperature))
         .route("/lamp", routing::post(handle_lamp))
+        .route("/elements", routing::post(handle_elements))
+        .route("/steam", routing::post(handle_steam))
+        .route("/mode", routing::post(handle_mode))
         .route("/temperature-unit", routing::post(handle_temperature_unit))
         .route("/current-cook", routing::get(handle_current_cook))
         .route(
@@ -535,6 +538,84 @@ async fn handle_lamp(
     Json(req): Json<LampRequest>,
 ) -> Response {
     control(&state, "/lamp", ControlRequest::Lamp { on: req.on }).await
+}
+
+#[derive(Deserialize)]
+struct ElementsRequest {
+    top: bool,
+    rear: bool,
+    bottom: bool,
+}
+
+/// The oven runs one or two elements, never none or all three.
+async fn handle_elements(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<ElementsRequest>,
+) -> Response {
+    let on = [req.top, req.rear, req.bottom]
+        .iter()
+        .filter(|e| **e)
+        .count();
+    if !(1..=2).contains(&on) {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "turn on one or two heating elements",
+        );
+    }
+    let request = ControlRequest::Elements {
+        top: req.top,
+        rear: req.rear,
+        bottom: req.bottom,
+    };
+    control(&state, "/elements", request).await
+}
+
+#[derive(Deserialize)]
+struct SteamRequest {
+    percent: f32,
+}
+
+async fn handle_steam(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<SteamRequest>,
+) -> Response {
+    if !(0.0..=100.0).contains(&req.percent) {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "percent must be within 0–100",
+        );
+    }
+    control(&state, "/steam", ControlRequest::Steam { pct: req.percent }).await
+}
+
+#[derive(Deserialize)]
+struct ModeRequest {
+    mode: String,
+    celsius: Option<f32>,
+}
+
+async fn handle_mode(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<ModeRequest>,
+) -> Response {
+    let mode = req.mode.to_ascii_lowercase();
+    if mode != "wet" && mode != "dry" {
+        return text_response(StatusCode::UNPROCESSABLE_ENTITY, "mode must be wet or dry");
+    }
+    if req
+        .celsius
+        .is_some_and(|c| !TEMPERATURE_RANGE_C.contains(&c))
+    {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "celsius must be within 25–250",
+        );
+    }
+    let request = ControlRequest::Mode {
+        mode,
+        celsius: req.celsius,
+    };
+    control(&state, "/mode", request).await
 }
 
 #[derive(Deserialize)]

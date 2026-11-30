@@ -656,14 +656,28 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           the current stage's setpoint, in its own bulb mode.
 - `POST /lamp`          — local mode, body `{ "on": true }`. The oven only
                           acts on it mid-cook.
+- `POST /elements`      — local mode, body `{ "top": false, "rear": true,
+                          "bottom": true }` (one or two on):
+                          `CMD_APO_SET_HEATING_ELEMENTS`, the current stage's
+                          heating elements.
+- `POST /steam`         — local mode, body `{ "percent": 30 }` (0–100):
+                          `CMD_APO_SET_STEAM_GENERATORS`, the current stage's
+                          steam, in its own steam mode (relative humidity in
+                          a wet-bulb stage, else steam percentage); 0 turns
+                          the generators off.
+- `POST /mode`          — local mode, body `{ "mode": "wet", "celsius": 65 }`:
+                          `CMD_APO_SET_TEMPERATURE_BULBS` with the other bulb
+                          mode. `celsius` is optional (default: the current
+                          setpoint); wet bulb above 100 °C is refused (`409`).
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 
-                          All five answer `204` once sent (the ack is
+                          All eight answer `204` once sent (the ack is
                           tracked, not awaited), `409` if the oven's state
                           doesn't allow it (not cooking, no next stage) and
-                          `501` in cloud mode. During a preheat, `/timer`
-                          and `/temperature` go out as
+                          `501` in cloud mode. During a preheat, `/timer`,
+                          `/temperature`, `/elements`, `/steam` and `/mode`
+                          go out as
                           `CMD_APO_UPDATE_COOK_STAGES`, since the oven
                           copies a preheat's `SET_*` onto the cook stage
                           after it.

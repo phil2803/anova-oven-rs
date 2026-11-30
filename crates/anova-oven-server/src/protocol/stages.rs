@@ -228,6 +228,78 @@ pub fn with_temperature(raw: &serde_json::Value, celsius: f32) -> serde_json::Va
     stage
 }
 
+/// `CMD_APO_SET_HEATING_ELEMENTS`'s payload, the same shape as a stage's
+/// `heatingElements`.
+pub fn heating_elements_payload(top: bool, rear: bool, bottom: bool) -> serde_json::Value {
+    serde_json::json!({
+        "top": { "on": top },
+        "rear": { "on": rear },
+        "bottom": { "on": bottom }
+    })
+}
+
+/// A stage's `steamGenerators` for `pct`, keeping the stage's own steam mode
+/// (relative-humidity in a wet-bulb cook, else steam-percentage). `None` = no
+/// steam, which a stage shows by leaving `steamGenerators` out.
+pub fn steam_generators_json(raw: &serde_json::Value, pct: f32) -> Option<serde_json::Value> {
+    if pct <= 0.0 {
+        return None;
+    }
+    let wet = raw["temperatureBulbs"]["mode"].as_str() == Some("wet");
+    let mode = match raw["steamGenerators"]["mode"].as_str() {
+        Some(m @ ("steam-percentage" | "relative-humidity")) => m.to_string(),
+        _ if wet => "relative-humidity".to_string(),
+        _ => "steam-percentage".to_string(),
+    };
+    let key = if mode == "relative-humidity" {
+        "relativeHumidity"
+    } else {
+        "steamPercentage"
+    };
+    let mut sg = serde_json::json!({ "mode": mode });
+    sg[key] = serde_json::json!({ "setpoint": pct });
+    Some(sg)
+}
+
+/// `CMD_APO_SET_STEAM_GENERATORS`'s payload. Steam off = mode `idle`.
+pub fn steam_generators_payload(raw: &serde_json::Value, pct: f32) -> serde_json::Value {
+    steam_generators_json(raw, pct).unwrap_or_else(|| serde_json::json!({ "mode": "idle" }))
+}
+
+/// An oven stage switched to `mode` bulb at `celsius`.
+pub fn with_bulbs_mode(raw: &serde_json::Value, mode: &str, celsius: f32) -> serde_json::Value {
+    let mut stage = raw.clone();
+    stage["temperatureBulbs"]["mode"] = mode.into();
+    stage["temperatureBulbs"][mode]["setpoint"] = setpoint_json(celsius);
+    stage
+}
+
+/// An oven stage with its heating elements changed.
+pub fn with_elements(
+    raw: &serde_json::Value,
+    top: bool,
+    rear: bool,
+    bottom: bool,
+) -> serde_json::Value {
+    let mut stage = raw.clone();
+    stage["heatingElements"] = heating_elements_payload(top, rear, bottom);
+    stage
+}
+
+/// An oven stage with its steam changed (removed at 0 %).
+pub fn with_steam(raw: &serde_json::Value, pct: f32) -> serde_json::Value {
+    let mut stage = raw.clone();
+    match steam_generators_json(raw, pct) {
+        Some(sg) => stage["steamGenerators"] = sg,
+        None => {
+            if let Some(o) = stage.as_object_mut() {
+                o.remove("steamGenerators");
+            }
+        }
+    }
+    stage
+}
+
 /// An oven stage with its timer set to `secs`.
 pub fn with_timer(raw: &serde_json::Value, secs: u64) -> serde_json::Value {
     let mut stage = raw.clone();
