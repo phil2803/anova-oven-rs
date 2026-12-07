@@ -69,7 +69,10 @@ impl Topics {
         self.under("cmd/#")
     }
     fn config(&self, component: &str, object: &str) -> String {
-        format!("{}/{component}/{}/{object}/config", self.discovery, self.device_id)
+        format!(
+            "{}/{component}/{}/{object}/config",
+            self.discovery, self.device_id
+        )
     }
 }
 
@@ -836,9 +839,19 @@ mod tests {
                 continue;
             }
             let v: Value = serde_json::from_str(&payload).unwrap();
-            assert!(v["unique_id"].as_str().unwrap().starts_with("anova_outdoor_oven_"));
+            assert!(v["unique_id"]
+                .as_str()
+                .unwrap()
+                .starts_with("anova_outdoor_oven_"));
             let entity = v["default_entity_id"].as_str().unwrap();
-            assert!(entity.split_once('.').unwrap().1.starts_with("anova_outdoor_oven_"), "{entity}");
+            assert!(
+                entity
+                    .split_once('.')
+                    .unwrap()
+                    .1
+                    .starts_with("anova_outdoor_oven_"),
+                "{entity}"
+            );
             assert_eq!(v["device"]["identifiers"], json!(["anova_outdoor_oven"]));
             assert_eq!(v["device"]["name"], "Anova Outdoor Oven");
         }

@@ -1173,7 +1173,10 @@ mod tests {
         assert_eq!(device_id(None), "anova_oven");
         assert_eq!(device_id(Some("  ")), "anova_oven");
         assert_eq!(device_id(Some("--")), "anova_oven");
-        assert_eq!(device_id(Some(" anova_outdoor_oven ")), "anova_outdoor_oven");
+        assert_eq!(
+            device_id(Some(" anova_outdoor_oven ")),
+            "anova_outdoor_oven"
+        );
         assert_eq!(device_id(Some("Outdoor Oven")), "outdoor_oven");
         assert_eq!(device_id(Some("oven/2+#")), "oven_2__");
     }
