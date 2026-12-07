@@ -31,8 +31,8 @@ use crate::persist_data::Snapshot;
 
 /// Capacity of the rendered response. The worst case (every counter at
 /// `u32::MAX`, uptime at `u64::MAX`, the longest label names) is about
-/// 1.4 KiB; see `worst_case_fits_in_buffer`.
-pub const METRICS_BUF_LEN: usize = 2048;
+/// 1.6 KiB; see `worst_case_fits_in_buffer`.
+pub const METRICS_BUF_LEN: usize = 2560;
 
 pub type MetricsBuf = String<METRICS_BUF_LEN>;
 
@@ -63,6 +63,13 @@ fn write_all(s: &Snapshot, w: &mut impl Write) -> fmt::Result {
         "Free heap at the last watchdog feed.",
     )?;
     writeln!(w, "pico_free_heap_bytes {}", s.last_free_heap)?;
+
+    gauge(
+        w,
+        "pico_stack_free_min_bytes",
+        "Stack never used since boot: the closest it has come to overflowing.",
+    )?;
+    writeln!(w, "pico_stack_free_min_bytes {}", s.stack_free_min_bytes)?;
 
     counter(
         w,
@@ -202,6 +209,7 @@ mod tests {
                 watchdog: 300,
             },
             last_free_heap: 28000,
+            stack_free_min_bytes: 40000,
             network_up: true,
             last_api_fail_count: 1,
             ring_head: 9,
@@ -221,6 +229,7 @@ mod tests {
         let expected = [
             "pico_uptime_seconds 12345",
             "pico_free_heap_bytes 28000",
+            "pico_stack_free_min_bytes 40000",
             "pico_heartbeat_total{task=\"api\"} 100",
             "pico_heartbeat_total{task=\"display\"} 200",
             "pico_heartbeat_total{task=\"watchdog\"} 300",
@@ -299,6 +308,7 @@ mod tests {
                 snap.reset_count = u32::MAX;
                 snap.panic_count = u32::MAX;
                 snap.last_free_heap = u32::MAX;
+                snap.stack_free_min_bytes = u32::MAX;
                 snap.last_api_fail_count = u32::MAX;
                 snap.heartbeats = Heartbeats {
                     api: u32::MAX,

@@ -136,16 +136,14 @@
   # Plain HTTP client (no TLS needed — server is on local network)
   reqwless = { version = "0.14", default-features = false }
 
-  # Inbound HTTP server for the read-only `/health` endpoint. The
-  # `json` feature pulls in `serde-json-core` so the handler can return
-  # `picoserve::response::Json(HealthResponse)` and have picoserve
-  # serialize the typed struct directly to the socket — no alloc on
-  # the response path, so `/health` keeps working under heap pressure
-  # (which is exactly when it's most useful for debugging).
-  picoserve = { version = "0.19", default-features = false, features = [
+  # Inbound HTTP server for the read-only `/health` and `/metrics`
+  # endpoints. Neither allocates on the response path (see health.rs).
+  picoserve = { version = "0.21", default-features = false, features = [
     "embassy",
-    "json",
   ] }
+  # Serializes the `/health` snapshot into a static buffer (see health.rs
+  # for why not picoserve's own `Json` response).
+  serde-json-core = { version = "0.6", default-features = false }
 
   # NOTE: "firmware-logs" is only enabled via the verbose-logs feature,
   # never by default. Its log_read path calls bp_read with a
@@ -163,7 +161,9 @@
     "alloc",
   ] }
   cortex-m = "0.7"
-  cortex-m-rt = "0.7"
+  # `paint-stack` fills the stack with a known value before main, so
+  # stack.rs can report how much of it has never been used.
+  cortex-m-rt = { version = "0.7", features = ["paint-stack"] }
   defmt = "1.1"
   defmt-rtt = { version = "1.2", features = ["disable-blocking-mode"] }
   static_cell = "2"

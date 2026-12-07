@@ -331,6 +331,7 @@ pub fn read_live() -> Snapshot {
                 watchdog: watchdog_heartbeat,
             },
             last_free_heap,
+            stack_free_min_bytes: crate::stack::free_min_bytes(),
             network_up,
             last_api_fail_count,
             ring_head,

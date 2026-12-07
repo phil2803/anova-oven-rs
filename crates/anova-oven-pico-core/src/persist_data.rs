@@ -35,6 +35,12 @@ use crate::reset::{init_stage_name, ResetReason};
 pub const MSG_BUF_SIZE: usize = 512;
 pub const RING_SIZE: usize = 8;
 
+/// Room for a [`Snapshot`] serialized as JSON, as `/health` serves it.
+/// The worst case (every number at its maximum, a full ring, a panic
+/// message of characters that escape to six bytes each) is asserted by
+/// `worst_case_json_fits`.
+pub const HEALTH_JSON_MAX_LEN: usize = 6144;
+
 /// One entry in the boot-history ring. Mirrors the on-MMIO layout
 /// (6× u32 in the bin's `RingEntry`) but exposes booleans / typed
 /// enums to consumers.
@@ -123,6 +129,10 @@ pub struct Snapshot {
     pub last_uptime_secs: u32,
     pub heartbeats: Heartbeats,
     pub last_free_heap: u32,
+    /// Stack this run has never touched: the closest it has come to
+    /// overflowing. Measured at read time, like `uptime_secs`; not
+    /// persisted.
+    pub stack_free_min_bytes: u32,
     pub network_up: bool,
     pub last_api_fail_count: u32,
     pub ring_head: u32,
@@ -177,6 +187,7 @@ mod tests {
                 watchdog: 300,
             },
             last_free_heap: 28000,
+            stack_free_min_bytes: 40000,
             network_up: true,
             last_api_fail_count: 1,
             ring_head: 9,
@@ -213,6 +224,7 @@ mod tests {
             ("reset_reason", "WatchdogTimeout".into()),
             ("last_uptime_secs", 600.into()),
             ("last_free_heap", 28000.into()),
+            ("stack_free_min_bytes", 40000.into()),
             ("network_up", true.into()),
             ("last_api_fail_count", 1.into()),
             ("ring_head", 9.into()),
@@ -284,10 +296,10 @@ mod tests {
         // `EXTRA_NESTED_KEYS`. Forces an active acknowledgment when
         // the schema grows.
         //
-        // 13 flat + last_app_state + heartbeats + reset_history = 16.
+        // 14 flat + last_app_state + heartbeats + reset_history = 17.
         assert_eq!(
             obj.len(),
-            16,
+            17,
             "Snapshot grew a new field — add it to the expectation \
              list above and bump this count. Current keys: {:?}",
             obj.keys().collect::<alloc::vec::Vec<_>>()
@@ -296,5 +308,78 @@ mod tests {
         // Touch `ToString` so the `use` is materially exercised even
         // if a future edit removes a `to_string()` call above.
         let _ = json.to_string();
+    }
+
+    #[test]
+    fn worst_case_json_fits() {
+        let reasons = [
+            ResetReason::Unknown,
+            ResetReason::ColdBoot,
+            ResetReason::Panic,
+            ResetReason::WatchdogTimeout,
+            ResetReason::WatchdogForced,
+            ResetReason::OtherSoftReset,
+            ResetReason::InitTimeout,
+        ];
+        let longest = |r: &&ResetReason| serde_json::to_string(r).unwrap().len();
+        let reason = *reasons.iter().max_by_key(longest).unwrap();
+        let state = (0..=255u32)
+            .filter(|d| app_state_name(*d).is_some() || init_stage_name(*d).is_some())
+            .chain([u32::MAX])
+            .map(AppStateLabel::from_discriminant)
+            .max_by_key(|l| l.name.len())
+            .unwrap();
+
+        let mut history: Vec<ResetHistoryEntry, RING_SIZE> = Vec::new();
+        while history
+            .push(ResetHistoryEntry {
+                reset_reason: reason,
+                uptime_secs: u32::MAX,
+                api_heartbeat: u32::MAX,
+                free_heap: u32::MAX,
+                network_up: false,
+                api_fail_count: u32::MAX,
+            })
+            .is_ok()
+        {}
+        // A control character escapes to `\u00XX`, the longest escape.
+        let mut msg: String<MSG_BUF_SIZE> = String::new();
+        while msg.push('\u{1}').is_ok() {}
+
+        let snap = Snapshot {
+            magic_valid: false,
+            uptime_secs: u64::MAX,
+            reset_count: u32::MAX,
+            panic_count: u32::MAX,
+            last_displayed_panic_count: u32::MAX,
+            message_is_new: false,
+            reset_reason: reason,
+            last_app_state: AppStateLabel {
+                id: u32::MAX,
+                name: state.name,
+            },
+            last_uptime_secs: u32::MAX,
+            heartbeats: Heartbeats {
+                api: u32::MAX,
+                display: u32::MAX,
+                watchdog: u32::MAX,
+            },
+            last_free_heap: u32::MAX,
+            stack_free_min_bytes: u32::MAX,
+            network_up: false,
+            last_api_fail_count: u32::MAX,
+            ring_head: u32::MAX,
+            reset_history: history,
+            message: Some(msg),
+        };
+        let len = serde_json::to_string(&snap).unwrap().len();
+        assert!(
+            len <= HEALTH_JSON_MAX_LEN,
+            "worst case {len} B exceeds HEALTH_JSON_MAX_LEN"
+        );
+        assert!(
+            len * 10 >= HEALTH_JSON_MAX_LEN * 7,
+            "worst case {len} B leaves HEALTH_JSON_MAX_LEN oversized"
+        );
     }
 }

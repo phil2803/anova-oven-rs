@@ -11,6 +11,11 @@ cargo clippy --release -- -D warnings
 echo "Running cargo test --release --all"
 cargo test --release --all
 
+# pico-core's persist tests (the `/health` JSON shape and its worst-case
+# size) need its `serde` feature, which nothing in this workspace enables.
+echo "Running cargo test --release -p anova-oven-pico-core --features serde"
+cargo test --release -p anova-oven-pico-core --features serde
+
 ANOVA_WIFI_SSID=ci-dummy-ssid \
 ANOVA_WIFI_PASSWORD=ci-dummy-password \
 ANOVA_SERVER_URL=http://192.0.2.1:8080 \

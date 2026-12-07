@@ -22,22 +22,32 @@
 //!   automatically appears in `/health` — there is no parallel
 //!   response struct that can fall behind. The host-side round-trip
 //!   test in `persist_data::tests` locks in the JSON shape.
-//! * No alloc on this path. picoserve's `json` feature serializes the
-//!   struct via `serde-json-core` directly to the socket, so `/health`
-//!   keeps working under heap pressure (which is exactly when it's
-//!   most useful for debugging). `/metrics` holds the same property:
-//!   `pico_core::metrics::render` writes into a fixed-capacity
-//!   `heapless::String` whose worst-case size is asserted by host
-//!   tests, and never emits sample timestamps (there is no wall clock).
+//! * No alloc on this path, so `/health` keeps working under heap
+//!   pressure (which is exactly when it's most useful for debugging).
+//!   Both bodies are rendered into one static buffer, [`BODY`], whose
+//!   worst-case contents are asserted by host tests: `/health` via
+//!   `serde-json-core`, `/metrics` via `pico_core::metrics::render`
+//!   (which never emits sample timestamps; there is no wall clock).
+//! * **Response futures stay small.** A handler that returns its body
+//!   by value puts it in its future, and rustc copies that future
+//!   through the stack at each layer of picoserve's routing. With
+//!   picoserve 0.19 that came to a 55 KB stack frame per request,
+//!   which overflowed the Sharp build's stack into the persist region
+//!   and wedged it until the watchdog fired. Returning a guard on
+//!   [`BODY`] keeps the body out of the future. `pico_stack_free_min_bytes`
+//!   on `/metrics` shows how much headroom is left.
 
 #![allow(clippy::needless_pass_by_value)]
 
+use anova_oven_pico_core::persist_data::HEALTH_JSON_MAX_LEN;
 use embassy_executor::Spawner;
 use embassy_net::Stack;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::{Mutex, MutexGuard};
 use picoserve::{
     io::Write,
     make_static,
-    response::{Content, IntoResponse, Json},
+    response::{Content, IntoResponse},
     routing::get,
     AppBuilder, AppRouter,
 };
@@ -78,31 +88,69 @@ impl AppBuilder for AppProps {
 static CONFIG: picoserve::Config =
     picoserve::Config::const_default().close_connection_after_response();
 
+/// Room for the larger of the two bodies. Both worst cases are asserted
+/// by host tests in `pico-core`.
+const BODY_BUF_LEN: usize = if HEALTH_JSON_MAX_LEN > anova_oven_pico_core::metrics::METRICS_BUF_LEN
+{
+    HEALTH_JSON_MAX_LEN
+} else {
+    anova_oven_pico_core::metrics::METRICS_BUF_LEN
+};
+
+struct BodyBuf {
+    bytes: [u8; BODY_BUF_LEN],
+    len: usize,
+}
+
+/// The one response body. With one connection at a time the lock is
+/// never contended; it is there to make the sharing sound.
+static BODY: Mutex<CriticalSectionRawMutex, BodyBuf> = Mutex::new(BodyBuf {
+    bytes: [0; BODY_BUF_LEN],
+    len: 0,
+});
+
 async fn health_handler() -> impl IntoResponse {
-    Json(persist::read_live())
+    let mut body = BODY.lock().await;
+    // Only fails if the snapshot outgrows HEALTH_JSON_MAX_LEN, which the
+    // host test rules out; an empty body is the visible symptom if not.
+    body.len = serde_json_core::to_slice(&persist::read_live(), &mut body.bytes).unwrap_or(0);
+    Body {
+        guard: body,
+        content_type: "application/json",
+    }
 }
 
 async fn metrics_handler() -> impl IntoResponse {
-    Metrics(anova_oven_pico_core::metrics::render(&persist::read_live()))
+    let mut body = BODY.lock().await;
+    let rendered = anova_oven_pico_core::metrics::render(&persist::read_live());
+    let len = rendered.len();
+    body.bytes[..len].copy_from_slice(rendered.as_bytes());
+    body.len = len;
+    Body {
+        guard: body,
+        content_type: anova_oven_pico_core::metrics::CONTENT_TYPE,
+    }
 }
 
-/// The rendered `/metrics` body. A newtype rather than returning the
-/// `heapless::String` directly because picoserve implements `Content`
-/// for its own (older) `heapless`, and because the exposition format
-/// wants its own versioned content type.
-struct Metrics(anova_oven_pico_core::metrics::MetricsBuf);
+/// A rendered body, held by its lock on [`BODY`] until it is written.
+struct Body {
+    guard: MutexGuard<'static, CriticalSectionRawMutex, BodyBuf>,
+    content_type: &'static str,
+}
 
-impl Content for Metrics {
+impl Content for Body {
     fn content_type(&self) -> &'static str {
-        anova_oven_pico_core::metrics::CONTENT_TYPE
+        self.content_type
     }
 
     fn content_length(&self) -> usize {
-        self.0.len()
+        self.guard.len
     }
 
     async fn write_content<W: Write>(self, writer: W) -> Result<(), W::Error> {
-        self.0.as_bytes().write_content(writer).await
+        self.guard.bytes[..self.guard.len]
+            .write_content(writer)
+            .await
     }
 }
 

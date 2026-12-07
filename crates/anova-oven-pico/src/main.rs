@@ -25,6 +25,7 @@ mod oled_ui;
 mod sharp;
 #[cfg(feature = "ui-sharp-basic")]
 mod sharp_ui;
+mod stack;
 mod state;
 #[cfg(feature = "ui-tft-basic")]
 mod tft;

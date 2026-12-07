@@ -143,6 +143,7 @@ data collection, no allocator.
 | --- | --- | --- |
 | `pico_uptime_seconds` | gauge | `uptime_secs` |
 | `pico_free_heap_bytes` | gauge | `last_free_heap` |
+| `pico_stack_free_min_bytes` | gauge | `stack_free_min_bytes` (measured at read time) |
 | `pico_heartbeat_total{task="api\|display\|watchdog"}` | counter | `heartbeats` |
 | `pico_reset_count` | counter | `reset_count` |
 | `pico_panic_count` | counter | `panic_count` |
@@ -166,6 +167,16 @@ a week early.
 `display` and `watchdog` advance independently. One flat while the others climb
 identifies the wedged task from the sofa. This is the single thing that is
 impossible today without plugging in a debug probe.
+
+**`pico_stack_free_min_bytes` is the stack's high-water mark.** An overflow
+runs silently into the persist region and the RTT buffer below the stack, then
+wedges the panel until the watchdog fires, and leaves no record: the persist
+region it would be recorded in is what got overwritten. That happened once:
+picoserve 0.19 needed a 55 KB stack frame per request, more than the Sharp
+build's 45 KB of stack, so every `/health` or `/metrics` request rebooted it.
+The panel's stack is painted at reset (cortex-m-rt's `paint-stack`) and this
+counts the paint never scrubbed off. It only falls when a deeper call path
+runs, so watch it after a firmware change rather than for trends.
 
 ### Counter semantics, deliberately
 
