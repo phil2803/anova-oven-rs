@@ -303,13 +303,13 @@ pub async fn fetch_recipes(
     stack: embassy_net::Stack<'static>,
     rx_buf: &mut [u8],
     server: &str,
-) -> Result<alloc::vec::Vec<anova_oven_api::Recipe>, ApiError> {
+) -> Result<alloc::vec::Vec<anova_oven_api::RecipeSummary>, ApiError> {
     request::<_, _, 4096, 4096>(
         stack,
         rx_buf,
         server,
         Method::GET,
-        "/api/recipes",
+        "/api/recipes?view=summary",
         "GET /recipes",
         None,
         |status, body| {
@@ -317,12 +317,8 @@ pub async fn fetch_recipes(
                 warn!("GET /recipes: HTTP {}", status);
                 return Err(ApiError::Http(status));
             }
-            match serde_json::from_slice::<alloc::vec::Vec<anova_oven_api::Recipe>>(body) {
-                Ok(mut recipes) => {
-                    // Normalize all recipes for Anova compatibility
-                    for recipe in &mut recipes {
-                        recipe.normalize();
-                    }
+            match serde_json::from_slice::<alloc::vec::Vec<anova_oven_api::RecipeSummary>>(body) {
+                Ok(recipes) => {
                     #[cfg(feature = "verbose-logs")]
                     {
                         info!("Recipes: {} found", recipes.len());

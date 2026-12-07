@@ -387,6 +387,31 @@ pub struct Recipe {
     pub source: RecipeSource,
 }
 
+/// A recipe without its stages, as served by `GET /recipes?view=summary`.
+///
+/// What a client that only lists and starts recipes needs. The Pico reads the
+/// list into a fixed 16 KiB buffer, which a full list outgrows at around 15
+/// recipes; summaries are ~100 bytes each.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecipeSummary {
+    pub id: String,
+    pub title: String,
+    pub stage_count: usize,
+    #[serde(default)]
+    pub source: RecipeSource,
+}
+
+impl From<&Recipe> for RecipeSummary {
+    fn from(recipe: &Recipe) -> Self {
+        Self {
+            id: recipe.id.clone(),
+            title: recipe.title.clone(),
+            stage_count: recipe.stage_count,
+            source: recipe.source,
+        }
+    }
+}
+
 /// Where a [`Recipe`] in the user's list came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -902,5 +927,28 @@ mod tests {
         let parsed: HistoryEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.recipe_title, "Roast Chicken");
         assert_eq!(parsed.stage_count, 2);
+    }
+
+    #[test]
+    fn recipe_summary_drops_stages() {
+        let recipe = Recipe {
+            id: "abc".into(),
+            title: "Roast".into(),
+            stage_count: 1,
+            stages: Vec::new(),
+            source: RecipeSource::Bookmarked,
+        };
+        let json = serde_json::to_string(&RecipeSummary::from(&recipe)).unwrap();
+        assert!(!json.contains("stages"), "{json}");
+        let parsed: RecipeSummary = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed,
+            RecipeSummary {
+                id: "abc".into(),
+                title: "Roast".into(),
+                stage_count: 1,
+                source: RecipeSource::Bookmarked,
+            }
+        );
     }
 }

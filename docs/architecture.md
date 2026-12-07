@@ -556,6 +556,9 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           `/health`; see "Upstream staleness on the pico".
 - `GET /recipes`        — cached recipe list (own + bookmarked,
                           deduplicated by ID, own takes precedence).
+                          `?view=summary` drops each recipe's stages;
+                          the Pico uses it, since a full list outgrows
+                          its 16 KiB receive buffer.
 - `POST /update-recipes`— force-refresh recipes from Firestore and
                           return the new list.
 - `GET /recipes/{id}`   — local mode: one recipe from the files.

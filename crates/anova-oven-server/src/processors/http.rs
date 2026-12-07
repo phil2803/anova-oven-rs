@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use anova_oven_api::CookProgress;
+use anova_oven_api::{CookProgress, Recipe, RecipeSummary};
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -194,13 +194,42 @@ async fn handle_status(State(state): State<Arc<HttpState>>) -> impl IntoResponse
     }
 }
 
-async fn handle_recipes(State(state): State<Arc<HttpState>>) -> Response {
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum RecipesView {
+    #[default]
+    Full,
+    /// [`RecipeSummary`]s: no stages. For the Pico, which can't receive a
+    /// full list of any size.
+    Summary,
+}
+
+#[derive(Deserialize)]
+struct RecipesQuery {
+    #[serde(default)]
+    view: RecipesView,
+}
+
+fn recipes_response(recipes: &[Recipe], view: &RecipesView) -> Response {
+    match view {
+        RecipesView::Full => json_response(StatusCode::OK, &recipes),
+        RecipesView::Summary => {
+            let summaries: Vec<RecipeSummary> = recipes.iter().map(RecipeSummary::from).collect();
+            json_response(StatusCode::OK, &summaries)
+        }
+    }
+}
+
+async fn handle_recipes(
+    State(state): State<Arc<HttpState>>,
+    Query(RecipesQuery { view }): Query<RecipesQuery>,
+) -> Response {
     trace!("[http] GET /recipes");
     // Straight from the files in local mode, so a list fetched right after a
     // write shows it; the state machine's copy catches up on its refresh.
     if let Some(files) = &state.recipe_files {
         return match files.list() {
-            Ok(recipes) => json_response(StatusCode::OK, &recipes),
+            Ok(recipes) => recipes_response(&recipes, &view),
             Err(e) => recipe_error(RecipeError::Store(e)),
         };
     }
@@ -211,7 +240,7 @@ async fn handle_recipes(State(state): State<Arc<HttpState>>) -> Response {
     }
 
     match reply_rx.await {
-        Ok(Ok(recipes)) => json_response(StatusCode::OK, &recipes),
+        Ok(Ok(recipes)) => recipes_response(&recipes, &view),
         Ok(Err(err)) => map_sm_error(err),
         Err(_) => text_response(
             StatusCode::INTERNAL_SERVER_ERROR,

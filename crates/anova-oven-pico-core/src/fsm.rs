@@ -63,7 +63,7 @@ pub fn format_age(secs: u64) -> String {
 pub struct ApiSnapshot {
     pub status: Option<anova_oven_api::OvenStatus>,
     pub current_cook: Option<anova_oven_api::CurrentCook>,
-    pub recipes: Arc<Vec<anova_oven_api::Recipe>>,
+    pub recipes: Arc<Vec<anova_oven_api::RecipeSummary>>,
     pub fail_count: u64,
     pub last_success_at: Option<Instant>,
     /// When the timer reading now in `status` was *first* seen. The oven's
@@ -416,9 +416,9 @@ pub fn cooking_view(snap: &ApiSnapshot, optimistic_recipe_title: Option<&str>) -
 /// The browser view for `recipes[index]`. The rotation still walks the one
 /// flat list; only the position shown is counted within the recipe's own
 /// source, so the user sees "My recipe 2/3" then "Bookmark 1/4".
-pub fn recipe_browser_view(recipes: &[anova_oven_api::Recipe], index: usize) -> ViewSpec {
+pub fn recipe_browser_view(recipes: &[anova_oven_api::RecipeSummary], index: usize) -> ViewSpec {
     let recipe = &recipes[index];
-    let same_source = |r: &&anova_oven_api::Recipe| r.source == recipe.source;
+    let same_source = |r: &&anova_oven_api::RecipeSummary| r.source == recipe.source;
     ViewSpec::RecipeBrowser {
         source: recipe.source,
         count: recipes.iter().filter(same_source).count(),
@@ -1094,12 +1094,11 @@ mod tests {
 
     // --- active_recipe_title ---
 
-    fn recipe(title: &str, source: anova_oven_api::RecipeSource) -> anova_oven_api::Recipe {
-        anova_oven_api::Recipe {
+    fn recipe(title: &str, source: anova_oven_api::RecipeSource) -> anova_oven_api::RecipeSummary {
+        anova_oven_api::RecipeSummary {
             id: title.into(),
             title: title.into(),
             stage_count: 0,
-            stages: Vec::new(),
             source,
         }
     }
