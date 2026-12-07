@@ -420,7 +420,7 @@ fn print_scheduled(s: &ScheduledStart) {
 fn local_time(at: &str) -> String {
     match at.parse::<jiff::Timestamp>() {
         Ok(ts) => ts
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%H:%M on %a %-d %b")
             .to_string(),
         Err(_) => at.to_string(),

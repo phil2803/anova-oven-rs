@@ -35,7 +35,7 @@
   # self-signed RSA certificate, and the time zone answered to the oven.
   tokio-rustls = "0.26"
   rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-  jiff = { version = "0.2", features = ["serde"] }
+  jiff = { version = "1.1", features = ["serde"] }
   base64 = "0.23"
   # Home Assistant over MQTT. Plain `mqtt://` only for now, so no second TLS
   # stack comes in with it.

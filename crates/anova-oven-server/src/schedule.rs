@@ -132,11 +132,11 @@ fn next_time_of_day(
     now: Timestamp,
 ) -> Result<Timestamp, String> {
     let time = jiff::civil::time(hour, minute, 0, 0);
-    let mut date = now.to_zoned(zone.clone()).date();
+    let mut date = now.to_zoned_datetime(zone.clone()).date();
     for _ in 0..2 {
         let at = date
             .to_datetime(time)
-            .to_zoned(zone.clone())
+            .to_zoned_datetime(zone.clone())
             .map_err(|e| e.to_string())?
             .timestamp();
         if at > now {
