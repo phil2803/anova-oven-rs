@@ -56,7 +56,8 @@ const NO_PREHEAT: usize = 0;
 const PREHEAT_WAIT: usize = 1;
 const ENDS_TIMER: usize = 0;
 const ENDS_PROBE: usize = 1;
-const TURN_OFF: usize = 1;
+/// `AT_END`'s "Turn the oven off".
+pub const TURN_OFF: usize = 1;
 
 /// The manual cook as set up so far. Selects are indices into their
 /// options above.

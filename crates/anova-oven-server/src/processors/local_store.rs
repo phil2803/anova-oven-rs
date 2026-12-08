@@ -155,6 +155,13 @@ impl LocalStore {
                     }
                 };
             }
+            StoreCommand::SetTurnOffAtEnd { cook_id, off } => {
+                let result = self.set_turn_off_at_end(&cook_id, off);
+                if let Err(e) = &result {
+                    warn!(error = %e, "[store] couldn't save the cook's turn-off-at-end");
+                }
+                StoreEvent::TurnOffAtEndSaved { cook_id, result }
+            }
             StoreCommand::LinkCookToRecipe { recipe_id, title } => {
                 if let Err(e) = self.link_cook(recipe_id, title) {
                     warn!(error = %e, "[store] couldn't link the cook to its saved recipe");
@@ -276,6 +283,21 @@ impl LocalStore {
             extras,
         })?;
         Ok(recorded)
+    }
+
+    /// The cook in flight is to stop at its end (`off`) or keep holding.
+    /// Only the journalled cook `cook_id`: for any other it's an error, as
+    /// the choice wouldn't last a restart.
+    fn set_turn_off_at_end(&self, cook_id: &str, off: bool) -> Result<(), StoreError> {
+        match self.read_active_cook() {
+            Some(mut active) if active.cook_id == cook_id => {
+                active.extras.turn_off_at_end = off;
+                self.write_active_cook(&active)
+            }
+            _ => Err(StoreError::Other(format!(
+                "cook {cook_id} isn't the one in the journal"
+            ))),
+        }
     }
 
     /// The cook in the journal was saved as recipe `recipe_id`: journal it

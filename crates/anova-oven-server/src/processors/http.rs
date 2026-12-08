@@ -77,6 +77,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/elements", routing::post(handle_elements))
         .route("/steam", routing::post(handle_steam))
         .route("/mode", routing::post(handle_mode))
+        .route("/at-end", routing::post(handle_at_end))
         .route("/temperature-unit", routing::post(handle_temperature_unit))
         .route("/current-cook", routing::get(handle_current_cook))
         .route(
@@ -614,6 +615,23 @@ async fn handle_mode(
         celsius: req.celsius,
     };
     control(&state, "/mode", request).await
+}
+
+#[derive(Deserialize)]
+struct AtEndRequest {
+    turn_off: bool,
+}
+
+async fn handle_at_end(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<AtEndRequest>,
+) -> Response {
+    control(
+        &state,
+        "/at-end",
+        ControlRequest::AtEnd { off: req.turn_off },
+    )
+    .await
 }
 
 #[derive(Deserialize)]

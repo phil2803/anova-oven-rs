@@ -138,6 +138,7 @@ impl ControlRequest {
             ControlRequest::Elements { .. } => "elements",
             ControlRequest::Steam { .. } => "steam",
             ControlRequest::Mode { .. } => "mode",
+            ControlRequest::AtEnd { .. } => "at_end",
         }
     }
 }
@@ -178,6 +179,11 @@ pub enum ControlRequest {
     Mode {
         mode: String,
         celsius: Option<f32>,
+    },
+    /// Stop the cook when its last stage ends (`off`), or keep holding.
+    /// The server does this, not the oven, so nothing is sent to it.
+    AtEnd {
+        off: bool,
     },
 }
 
@@ -381,6 +387,13 @@ pub enum StoreCommand {
         recipe_id: String,
         title: String,
     },
+    /// The cook in flight's turn-off-at-end changed. The local store
+    /// journals it, so it lasts a restart; Firestore ignores it, since it's
+    /// local mode only.
+    SetTurnOffAtEnd {
+        cook_id: String,
+        off: bool,
+    },
 }
 
 /// What a cook the server started asks of the server beyond what the oven
@@ -463,6 +476,12 @@ pub enum StoreEvent {
     ManualCookTitleResolved {
         cook_key: String,
         result: Result<Option<(String, String)>, StoreError>,
+    },
+    /// The store journalled (or failed to journal) a mid-cook change to
+    /// the cook's turn-off-at-end.
+    TurnOffAtEndSaved {
+        cook_id: String,
+        result: Result<(), StoreError>,
     },
 }
 

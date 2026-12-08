@@ -609,6 +609,16 @@ fn holds_until_told(stage: &Stage) -> bool {
     stage.kind != "preheat" && stage.timer_added != Some(true) && stage.probe_added != Some(true)
 }
 
+/// The stage's timer is on. Some stage payloads include a timer object even
+/// when the timer is not actually enabled; prefer `timer_added` when present.
+pub(crate) fn timer_on(stage: &Stage) -> bool {
+    if let Some(timer_added) = stage.timer_added {
+        timer_added && stage.duration_secs.unwrap_or(0) > 0
+    } else {
+        stage.duration_secs.unwrap_or(0) > 0
+    }
+}
+
 fn build_cook_progress(tracker: &Tracker) -> CookProgress {
     let current = tracker.current_stage();
     let current_description = current
@@ -661,13 +671,8 @@ fn evaluate_stage_completion(
         *timer_has_run = true;
     }
 
-    // Timer expired. Some stage payloads include a timer object even when the
-    // timer is not actually enabled; prefer `timer_added` when present.
-    let has_timer = if let Some(timer_added) = stage.timer_added {
-        timer_added && stage.duration_secs.unwrap_or(0) > 0
-    } else {
-        stage.duration_secs.unwrap_or(0) > 0
-    };
+    // Timer expired.
+    let has_timer = timer_on(stage);
     //
     // NOTE: `timer_current_secs` counts *down* (see `OvenStatus`), so this
     // fires on the oven parking the timer back at its full duration once the

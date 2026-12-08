@@ -678,10 +678,19 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           steam on first. During a preheat, a stage
                           switched from dry to wet gets 100% relative
                           humidity, not its steam percentage.
+- `POST /at-end`        — local mode, body `{ "turn_off": true }`: whether
+                          the running cook stops when its last stage ends
+                          (as a start's `turn_off_at_end` sets it) or keeps
+                          holding. The server acts on it, not the oven, so
+                          it's journalled with the cook and lasts a restart
+                          (a failed save is reported as `command_failed`).
+                          `409` for `true` when the last stage has no timer
+                          or probe to end on, and for either once the stop
+                          has been sent.
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 
-                          All eight answer `204` once sent (the ack is
+                          All nine answer `204` once sent (the ack is
                           tracked, not awaited), `409` if the oven's state
                           doesn't allow it (not cooking, no next stage) and
                           `501` in cloud mode. During a preheat, `/timer`,
