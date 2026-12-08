@@ -71,6 +71,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         )
         .route("/scheduled/start", routing::post(handle_start_scheduled))
         .route("/next-stage", routing::post(handle_next_stage))
+        .route("/descale", routing::post(handle_descale))
         .route("/timer", routing::post(handle_timer))
         .route("/temperature", routing::post(handle_temperature))
         .route("/lamp", routing::post(handle_lamp))
@@ -482,6 +483,10 @@ async fn control(state: &HttpState, route: &str, request: ControlRequest) -> Res
 
 async fn handle_next_stage(State(state): State<Arc<HttpState>>) -> Response {
     control(&state, "/next-stage", ControlRequest::NextStage).await
+}
+
+async fn handle_descale(State(state): State<Arc<HttpState>>) -> Response {
+    control(&state, "/descale", ControlRequest::Descale).await
 }
 
 #[derive(Deserialize)]

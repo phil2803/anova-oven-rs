@@ -636,6 +636,26 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
         ControlRequest::TemperatureUnit { unit } => {
             return Ok(OvenControl::SetTemperatureUnit { unit: unit.clone() })
         }
+        // Only from idle: the oven would drop a running cook for it. That
+        // includes a cook just sent (`StartPending`) that the oven hasn't
+        // reported yet, and a scheduled one: the descale screen can't be
+        // left remotely, so the scheduled start would fail.
+        ControlRequest::Descale => {
+            let status = state.status.as_ref().ok_or(SmError::Disconnected)?;
+            return if status.is_descaling() {
+                Err(SmError::Conflict("the oven is already descaling".into()))
+            } else if status.is_cooking() || state.lifecycle != Lifecycle::Idle {
+                Err(SmError::Conflict(
+                    "stop the cook before starting a descale".into(),
+                ))
+            } else if state.scheduled.is_some() {
+                Err(SmError::Conflict(
+                    "cancel the scheduled cook before starting a descale".into(),
+                ))
+            } else {
+                Ok(OvenControl::StartDescale)
+            };
+        }
         _ => {}
     }
 
@@ -783,7 +803,9 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
         ControlRequest::AtEnd { .. } => {
             unreachable!("handled by set_turn_off_at_end")
         }
-        ControlRequest::Lamp { .. } | ControlRequest::TemperatureUnit { .. } => {
+        ControlRequest::Lamp { .. }
+        | ControlRequest::TemperatureUnit { .. }
+        | ControlRequest::Descale => {
             unreachable!("handled above")
         }
     }
@@ -2058,6 +2080,52 @@ mod tests {
         ));
         // The lamp and unit don't.
         assert!(control(&state, &ControlRequest::Lamp { on: true }).is_ok());
+    }
+
+    #[test]
+    fn descale_starts_only_from_idle() {
+        let mut state = local_state();
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Disconnected)
+        ));
+        let _ = apply_apo_state(&mut state, oven_status("idle", 0));
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Ok(OvenControl::StartDescale)
+        ));
+        // A start sent but not yet reported: the oven still says idle.
+        let mut starting = state.clone();
+        starting.lifecycle = Lifecycle::StartPending;
+        assert!(matches!(
+            control(&starting, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("stop the cook")
+        ));
+        let _ = apply_apo_state(&mut state, oven_status("descale", 0));
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("already")
+        ));
+        let cooking = cooking_on(&["cook"], 0);
+        assert!(matches!(
+            control(&cooking, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("stop the cook")
+        ));
+        let mut cloud = cooking_on(&["cook"], 0);
+        cloud.local = false;
+        assert!(matches!(
+            control(&cloud, &ControlRequest::Descale),
+            Err(SmError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn descale_waits_for_a_scheduled_cook() {
+        let state = scheduled_state();
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("scheduled")
+        ));
     }
 
     #[test]

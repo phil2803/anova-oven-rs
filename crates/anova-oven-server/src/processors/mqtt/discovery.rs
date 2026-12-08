@@ -3,7 +3,8 @@
 //! Every config is retained under
 //! `<discovery prefix>/<component>/<device id>/<object>/config`, the device
 //! id being `anova_oven` unless `ANOVA_MQTT_DEVICE_ID` says otherwise. Entities
-//! only local mode can drive (next step, lamp, set temperature, set timer)
+//! only local mode can drive (next step, lamp, set temperature, set timer,
+//! descale)
 //! get an empty retained config in cloud mode, which removes them, so Home
 //! Assistant never shows a control the cloud will refuse.
 //!
@@ -83,6 +84,8 @@ enum Needs {
     Server,
     /// The server and the oven.
     Oven,
+    /// The server and an idle oven (not cooking or descaling).
+    OvenIdle,
     /// The server, the oven, and a step waiting for the user.
     WaitingStage,
     /// The server and a scheduled cook.
@@ -139,6 +142,7 @@ fn config(topics: &Topics, e: &Entity) -> Value {
     let on_state = match e.needs {
         Needs::Server => None,
         Needs::Oven | Needs::WaitingStage => Some("value_json.connected"),
+        Needs::OvenIdle => Some("value_json.connected and value_json.mode == 'idle'"),
         Needs::Scheduled => Some("value_json.scheduled_start"),
         Needs::OvenScheduled => Some("value_json.connected and value_json.scheduled_start"),
     };
@@ -734,6 +738,20 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
             Needs::WaitingStage,
             json!({ "command_topic": topics.command("next_stage") }),
         ),
+        // Opens the descale program; it runs only once Start is pressed on
+        // the oven, so this can't start one unattended.
+        local(
+            "button",
+            "descale",
+            "Descale",
+            Needs::OvenIdle,
+            json!({
+                "command_topic": topics.command("descale"),
+                "payload_press": "START",
+                "entity_category": "config",
+                "icon": "mdi:water-sync",
+            }),
+        ),
         local(
             "light",
             "lamp",
@@ -959,6 +977,7 @@ mod tests {
             removed,
             [
                 "homeassistant/button/anova_oven/cancel_scheduled_start/config",
+                "homeassistant/button/anova_oven/descale/config",
                 "homeassistant/button/anova_oven/next_stage/config",
                 "homeassistant/button/anova_oven/start_at/config",
                 "homeassistant/button/anova_oven/start_in/config",
