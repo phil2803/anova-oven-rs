@@ -311,6 +311,31 @@ fn celsius() -> Value {
     })
 }
 
+/// A watts sensor.
+fn watts() -> Value {
+    json!({
+        "device_class": "power",
+        "unit_of_measurement": "W",
+        "state_class": "measurement",
+        "suggested_display_precision": 0,
+    })
+}
+
+/// `fields`, kept off Home Assistant's default dashboards.
+fn diagnostic(mut fields: Value) -> Value {
+    fields["entity_category"] = "diagnostic".into();
+    fields
+}
+
+/// A [`diagnostic`] reading, also disabled until the user enables it: these
+/// update with every state message, and most users never look at them, so
+/// they stay out of the recorder unless wanted.
+fn diagnostic_off(fields: Value) -> Value {
+    let mut fields = diagnostic(fields);
+    fields["enabled_by_default"] = false.into();
+    fields
+}
+
 fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -> Vec<Entity> {
     let entity = |component, object, name, needs, fields| Entity {
         component,
@@ -504,14 +529,11 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
             "firmware",
             "Firmware",
             Needs::Oven,
-            reading(
+            diagnostic(reading(
                 topics,
                 "firmware_version",
-                json!({
-                    "entity_category": "diagnostic",
-                    "icon": "mdi:chip",
-                }),
-            ),
+                json!({ "icon": "mdi:chip" }),
+            )),
         ),
         entity(
             "binary_sensor",
@@ -523,6 +545,102 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
                 "value_json.boiler_descale_required",
                 Some("problem"),
             ),
+        ),
+        // How the oven is heating: elements, fan, vent, steam.
+        entity(
+            "sensor",
+            "heating_elements",
+            "Heating elements",
+            Needs::Oven,
+            json!({
+                "state_topic": topics.state(),
+                // The elements heating at the moment; they cycle.
+                "value_template": "{{ [('Top' if value_json.heating_element_top_on else ''), ('Rear' if value_json.heating_element_rear_on else ''), ('Bottom' if value_json.heating_element_bottom_on else '')] | select | join(' + ') or 'Off' }}",
+                "icon": "mdi:heating-coil",
+            }),
+        ),
+        entity(
+            "sensor",
+            "fan_speed",
+            "Fan speed",
+            Needs::Oven,
+            reading(
+                topics,
+                "fan_speed",
+                json!({ "unit_of_measurement": "%", "state_class": "measurement", "icon": "mdi:fan" }),
+            ),
+        ),
+        entity(
+            "binary_sensor",
+            "vent_open",
+            "Vent",
+            Needs::Oven,
+            on_off(topics, "value_json.vent_open", Some("opening")),
+        ),
+        entity(
+            "sensor",
+            "steam_mode",
+            "Steam mode",
+            Needs::Oven,
+            reading(
+                topics,
+                "steam_generator_mode",
+                json!({ "icon": "mdi:kettle-steam" }),
+            ),
+        ),
+        // The oven's internals, for diagnosing it.
+        entity(
+            "sensor",
+            "top_bulb_temperature",
+            "Top bulb temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "dry_top_temperature_c", celsius())),
+        ),
+        entity(
+            "sensor",
+            "bottom_bulb_temperature",
+            "Bottom bulb temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "dry_bottom_temperature_c", celsius())),
+        ),
+        entity(
+            "sensor",
+            "boiler_temperature",
+            "Boiler temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "boiler_celsius", celsius())),
+        ),
+        entity(
+            "sensor",
+            "boiler_power",
+            "Boiler power",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "boiler_watts", watts())),
+        ),
+        entity(
+            "sensor",
+            "evaporator_temperature",
+            "Evaporator temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "evaporator_celsius", celsius())),
+        ),
+        entity(
+            "sensor",
+            "evaporator_power",
+            "Evaporator power",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "evaporator_watts", watts())),
+        ),
+        entity(
+            "binary_sensor",
+            "wet_bulb_dose_failed",
+            "Wet bulb dose failed",
+            Needs::Oven,
+            diagnostic(on_off(
+                topics,
+                "value_json.wet_bulb_dose_failed",
+                Some("problem"),
+            )),
         ),
         // Choosing and starting a recipe.
         entity(

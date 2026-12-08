@@ -88,10 +88,17 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
   steam, timer remaining, current recipe, step, step description, **step
   ends at** (a timestamp, so the phone counts down without a state update
   every second), firmware, selected recipe, manual cook, scheduled recipe,
-  scheduled start.
+  scheduled start, heating elements (those heating at the moment, e.g.
+  `Top + Rear`, or `Off`; they cycle), fan speed and steam mode (`idle`,
+  `steam-percentage` or `relative-humidity`).
 - **Binary sensors:** connected, cooking, door, water tank empty, next step
   ready, descale required, problem (the oven's fault flags, listed in its
-  `faults` attribute).
+  `faults` attribute), vent.
+- **Diagnostics:** top and bottom bulb temperatures, boiler and evaporator
+  temperature and power, and wet bulb dose failed. The readings are
+  disabled by default (they update with every state message); enable them
+  on the device page if wanted. Wet bulb dose failed is enabled, so it can
+  be alerted on.
 - **Selects:** recipe, set mode, set heating elements and set at the end
   (the running cook), and the manual cook's mode, heating elements, preheat,
   how it ends and what happens at the end. Set at the end shows the running

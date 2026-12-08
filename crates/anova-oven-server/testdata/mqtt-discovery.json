@@ -182,6 +182,37 @@
     "unique_id": "anova_oven_problem",
     "value_template": "{{ 'ON' if value_json.get('faults') else 'OFF' }}"
   },
+  "homeassistant/binary_sensor/anova_oven/vent_open/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "binary_sensor.anova_oven_vent_open",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "opening",
+    "has_entity_name": true,
+    "name": "Vent",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_vent_open",
+    "value_template": "{{ 'ON' if value_json.vent_open else 'OFF' }}"
+  },
   "homeassistant/binary_sensor/anova_oven/water_tank_empty/config": {
     "availability": [
       {
@@ -212,6 +243,38 @@
     "state_topic": "anova/oven/state",
     "unique_id": "anova_oven_water_tank_empty",
     "value_template": "{{ 'ON' if value_json.water_tank_empty else 'OFF' }}"
+  },
+  "homeassistant/binary_sensor/anova_oven/wet_bulb_dose_failed/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "binary_sensor.anova_oven_wet_bulb_dose_failed",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "problem",
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Wet bulb dose failed",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_wet_bulb_dose_failed",
+    "value_template": "{{ 'ON' if value_json.wet_bulb_dose_failed else 'OFF' }}"
   },
   "homeassistant/button/anova_oven/cancel_scheduled_start/config": {
     "availability": [
@@ -1116,6 +1179,114 @@
     "unique_id": "anova_oven_set_mode",
     "value_template": "{{ 'Sous vide (wet bulb)' if value_json.temperature_bulbs_mode == 'wet' else 'Oven (dry bulb)' }}"
   },
+  "homeassistant/sensor/anova_oven/boiler_power/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_boiler_power",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "power",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Boiler power",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_boiler_power",
+    "unit_of_measurement": "W",
+    "value_template": "{{ value_json.get('boiler_watts') }}"
+  },
+  "homeassistant/sensor/anova_oven/boiler_temperature/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_boiler_temperature",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "temperature",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Boiler temperature",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_boiler_temperature",
+    "unit_of_measurement": "°C",
+    "value_template": "{{ value_json.get('boiler_celsius') }}"
+  },
+  "homeassistant/sensor/anova_oven/bottom_bulb_temperature/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_bottom_bulb_temperature",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "temperature",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Bottom bulb temperature",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_bottom_bulb_temperature",
+    "unit_of_measurement": "°C",
+    "value_template": "{{ value_json.get('dry_bottom_temperature_c') }}"
+  },
   "homeassistant/sensor/anova_oven/current_recipe/config": {
     "availability": [
       {
@@ -1145,6 +1316,111 @@
     "state_topic": "anova/oven/state",
     "unique_id": "anova_oven_current_recipe",
     "value_template": "{{ value_json.get('recipe_title') }}"
+  },
+  "homeassistant/sensor/anova_oven/evaporator_power/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_evaporator_power",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "power",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Evaporator power",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_evaporator_power",
+    "unit_of_measurement": "W",
+    "value_template": "{{ value_json.get('evaporator_watts') }}"
+  },
+  "homeassistant/sensor/anova_oven/evaporator_temperature/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_evaporator_temperature",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "temperature",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Evaporator temperature",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_evaporator_temperature",
+    "unit_of_measurement": "°C",
+    "value_template": "{{ value_json.get('evaporator_celsius') }}"
+  },
+  "homeassistant/sensor/anova_oven/fan_speed/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_fan_speed",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "has_entity_name": true,
+    "icon": "mdi:fan",
+    "name": "Fan speed",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_fan_speed",
+    "unit_of_measurement": "%",
+    "value_template": "{{ value_json.get('fan_speed') }}"
   },
   "homeassistant/sensor/anova_oven/firmware/config": {
     "availability": [
@@ -1177,6 +1453,37 @@
     "state_topic": "anova/oven/state",
     "unique_id": "anova_oven_firmware",
     "value_template": "{{ value_json.get('firmware_version') }}"
+  },
+  "homeassistant/sensor/anova_oven/heating_elements/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_heating_elements",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "has_entity_name": true,
+    "icon": "mdi:heating-coil",
+    "name": "Heating elements",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_heating_elements",
+    "value_template": "{{ [('Top' if value_json.heating_element_top_on else ''), ('Rear' if value_json.heating_element_rear_on else ''), ('Bottom' if value_json.heating_element_bottom_on else '')] | select | join(' + ') or 'Off' }}"
   },
   "homeassistant/sensor/anova_oven/manual_cook/config": {
     "availability": [
@@ -1475,6 +1782,37 @@
     "unit_of_measurement": "%",
     "value_template": "{{ value_json.get('steam_pct') }}"
   },
+  "homeassistant/sensor/anova_oven/steam_mode/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_steam_mode",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "has_entity_name": true,
+    "icon": "mdi:kettle-steam",
+    "name": "Steam mode",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_steam_mode",
+    "value_template": "{{ value_json.get('steam_generator_mode') }}"
+  },
   "homeassistant/sensor/anova_oven/target_temperature/config": {
     "availability": [
       {
@@ -1574,6 +1912,42 @@
     "unique_id": "anova_oven_timer_remaining",
     "unit_of_measurement": "s",
     "value_template": "{{ value_json.get('timer_remaining_secs') }}"
+  },
+  "homeassistant/sensor/anova_oven/top_bulb_temperature/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "default_entity_id": "sensor.anova_oven_top_bulb_temperature",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "device_class": "temperature",
+    "enabled_by_default": false,
+    "entity_category": "diagnostic",
+    "has_entity_name": true,
+    "name": "Top bulb temperature",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "state_class": "measurement",
+    "state_topic": "anova/oven/state",
+    "suggested_display_precision": 0,
+    "unique_id": "anova_oven_top_bulb_temperature",
+    "unit_of_measurement": "°C",
+    "value_template": "{{ value_json.get('dry_top_temperature_c') }}"
   },
   "homeassistant/sensor/anova_oven/wet_bulb_temperature/config": {
     "availability": [
