@@ -815,12 +815,10 @@ fn set_turn_off_at_end(state: &mut SmState, off: bool) -> Result<SmEffect, SmErr
         ));
     }
     // As for a recipe: only a last stage that ends by itself (a timer or
-    // the probe) can turn the oven off.
+    // the probe) can turn the oven off. A duration alone isn't a timer: the
+    // oven can send one with the timer off.
     let ends_by_itself = oven_cook.stages.last().is_some_and(|s| {
-        s.kind != "preheat"
-            && (s.timer_added == Some(true)
-                || s.duration_secs.is_some_and(|d| d > 0)
-                || s.probe_added == Some(true))
+        s.kind != "preheat" && (crate::cook_progress::timer_on(s) || s.probe_added == Some(true))
     });
     if off && !ends_by_itself {
         return Err(SmError::Conflict(
@@ -3045,6 +3043,19 @@ mod tests {
             Err(SmError::Conflict(_))
         ));
         assert!(at_end(&mut open, false).0.is_ok());
+
+        // Nor can one with a duration but the timer off, as the oven can
+        // send it: the timer never runs out.
+        let mut timer_off = last_stage(false, false);
+        if let Some(cook) = timer_off.oven_cook.as_mut() {
+            let last = cook.stages.last_mut().unwrap();
+            last.duration_secs = Some(600);
+            last.timer_added = Some(false);
+        }
+        assert!(matches!(
+            at_end(&mut timer_off, true).0,
+            Err(SmError::Conflict(_))
+        ));
 
         // Nor can a preheat-only cook.
         let mut preheat = last_stage(false, false);
