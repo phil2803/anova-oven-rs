@@ -519,6 +519,12 @@ fn control_command(control: OvenControl) -> (&'static str, Option<serde_json::Va
             "CMD_APO_UPDATE_COOK_STAGES",
             Some(serde_json::json!({ "stages": stages })),
         ),
+        OvenControl::SetHeatingElements { payload } => {
+            ("CMD_APO_SET_HEATING_ELEMENTS", Some(payload))
+        }
+        OvenControl::SetSteamGenerators { payload } => {
+            ("CMD_APO_SET_STEAM_GENERATORS", Some(payload))
+        }
     }
 }
 

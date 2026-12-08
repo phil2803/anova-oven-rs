@@ -105,9 +105,8 @@ impl Snapshot {
                 }
             }),
             wet,
-            // The running stage's steam setting. The oven reports the steam
-            // target only in relative-humidity mode, and the server starts
-            // steam stages in steam-percentage mode.
+            // The running stage's steam setting, else the steam target the
+            // oven reports.
             uses_water: wet
                 || match stage {
                     Some(st) => st.steam_pct > 0.0,

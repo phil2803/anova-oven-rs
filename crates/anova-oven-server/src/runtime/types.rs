@@ -135,6 +135,9 @@ impl ControlRequest {
             ControlRequest::Temperature { .. } => "temperature",
             ControlRequest::Lamp { .. } => "lamp",
             ControlRequest::TemperatureUnit { .. } => "temperature_unit",
+            ControlRequest::Elements { .. } => "elements",
+            ControlRequest::Steam { .. } => "steam",
+            ControlRequest::Mode { .. } => "mode",
         }
     }
 }
@@ -160,6 +163,22 @@ pub enum ControlRequest {
     TemperatureUnit {
         unit: String,
     },
+    /// The active stage's heating elements.
+    Elements {
+        top: bool,
+        rear: bool,
+        bottom: bool,
+    },
+    /// The active stage's steam, 0–100 %.
+    Steam {
+        pct: f32,
+    },
+    /// Switch the active stage to `"dry"` or `"wet"`
+    /// bulb, at `celsius` or else the current setpoint.
+    Mode {
+        mode: String,
+        celsius: Option<f32>,
+    },
 }
 
 /// A command for the oven itself, as the device side sends it.
@@ -184,6 +203,14 @@ pub enum OvenControl {
     /// The whole stage list, already in the oven's format.
     UpdateCookStages {
         stages: Vec<serde_json::Value>,
+    },
+    /// `CMD_APO_SET_HEATING_ELEMENTS` payload.
+    SetHeatingElements {
+        payload: serde_json::Value,
+    },
+    /// `CMD_APO_SET_STEAM_GENERATORS` payload.
+    SetSteamGenerators {
+        payload: serde_json::Value,
     },
 }
 

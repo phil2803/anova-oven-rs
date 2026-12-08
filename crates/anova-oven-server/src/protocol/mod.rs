@@ -168,14 +168,35 @@ pub struct Lamp {
 #[serde(rename_all = "camelCase")]
 pub struct SteamGenerators {
     pub relative_humidity: Option<RelativeHumidity>,
+    /// Only in `steam-percentage` mode, and with no reading: steam
+    /// percentage is an output level, not something the oven measures.
+    pub steam_percentage: Option<SteamPercentage>,
     pub mode: String,
     pub boiler: Boiler,
     pub evaporator: Evaporator,
 }
 
+impl SteamGenerators {
+    /// The steam target of the mode the generators are in: relative
+    /// humidity or steam percentage. `None` when idle.
+    pub fn target_pct(&self) -> Option<f32> {
+        let setpoint = match self.mode.as_str() {
+            "relative-humidity" => self.relative_humidity.as_ref()?.setpoint,
+            "steam-percentage" => self.steam_percentage.as_ref()?.setpoint,
+            _ => None,
+        };
+        setpoint.map(|s| s as f32)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RelativeHumidity {
     pub current: f64,
+    pub setpoint: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SteamPercentage {
     pub setpoint: Option<f64>,
 }
 
@@ -376,11 +397,7 @@ pub fn to_oven_status(oven: &OvenState) -> anova_oven_api::OvenStatus {
             .relative_humidity
             .as_ref()
             .map_or(0.0, |rh| rh.current as f32),
-        steam_target_pct: sg
-            .relative_humidity
-            .as_ref()
-            .and_then(|rh| rh.setpoint)
-            .map(|s| s as f32),
+        steam_target_pct: sg.target_pct(),
         steam_generator_mode: sg.mode.clone(),
         boiler_celsius: sg.boiler.celsius,
         boiler_watts: sg.boiler.watts,
@@ -467,6 +484,25 @@ mod tests {
         assert_eq!(status.wet_target_temperature_c, Some(58.0));
         assert_eq!(status.probe_temperature_c, Some(41.5));
         assert_eq!(status.probe_target_temperature_c, Some(54.0));
+        assert_eq!(status.steam_target_pct, Some(100.0));
+    }
+
+    #[test]
+    fn the_steam_target_follows_the_steam_mode() {
+        let frame = wet_cook_frame("");
+        // Steam percentage: the setpoint is under `steamPercentage`.
+        let sp = frame.replace(
+            r#""mode":"relative-humidity","relativeHumidity":{"current":95,"setpoint":100}"#,
+            r#""mode":"steam-percentage","steamPercentage":{"setpoint":30}"#,
+        );
+        assert_ne!(sp, frame);
+        assert_eq!(
+            to_oven_status(&parse(&sp).state).steam_target_pct,
+            Some(30.0)
+        );
+        // Idle: no target, even if an old one is still reported.
+        let idle = frame.replace(r#""mode":"relative-humidity""#, r#""mode":"idle""#);
+        assert_eq!(to_oven_status(&parse(&idle).state).steam_target_pct, None);
     }
 
     #[test]

@@ -49,7 +49,7 @@ does:
 | Which stage is running | Inferred (`infer_stage_index`) | The oven's own `activeStageIndex` |
 | "Stage ready, waiting for you" | Inferred | The oven's own `stageTransitionPendingUserAction` |
 | Start the next stage | Rejected as "unauthorized" | `CMD_APO_START_STAGE` works |
-| Lamp, timer, temperature mid-cook | Refused | Supported |
+| Lamp, timer, temperature, elements, steam, mode mid-cook | Refused | Supported |
 | Start later | Refused | Supported |
 | Idle state updates | About every 10 minutes | Every 5s, since the server sets the rate |
 | Noticing the oven has dropped off | Up to 20 minutes | Within 90s |
@@ -92,10 +92,14 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
 - **Binary sensors:** connected, cooking, door, water tank empty, next step
   ready, descale required, problem (the oven's fault flags, listed in its
   `faults` attribute).
-- **Selects:** recipe, and the manual cook's mode, heating elements,
-  preheat, how it ends and what happens at the end.
-- **Numbers:** set temperature and set timer (the running cook), the manual
-  cook's temperature, steam, timer and probe target, and start in minutes.
+- **Selects:** recipe, set mode and set heating elements (the running
+  cook), and the manual cook's mode, heating elements, preheat, how it ends
+  and what happens at the end. Set heating elements shows the last choice
+  sent: the oven reports which elements are heating at the moment, not the
+  stage's choice.
+- **Numbers:** set temperature, set timer and set steam (the running cook),
+  the manual cook's temperature, steam, timer and probe target, and start in
+  minutes.
 - **Text:** start at time (`HH:MM`).
 - **Buttons:** start (the selected recipe), start manual cook, start in,
   start at, start scheduled cook now, cancel scheduled start, stop, next

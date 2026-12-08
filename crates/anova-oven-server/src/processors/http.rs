@@ -22,6 +22,10 @@ use tracing::{debug, info, trace, warn};
 use crate::cook_progress::CookProgressMsg;
 use crate::liveness::Liveness;
 use crate::processors::local_store::{RecipeDraft, RecipeError, RecipeFiles, RecipePatch};
+use crate::processors::mqtt::manual;
+// The oven's range is 25–250 °C dry. A wet-bulb stage tops out lower: the
+// mode change checks that; a plain temperature change leaves it to the oven.
+use crate::protocol::stages::{bulb_range_c, TEMPERATURE_RANGE_C};
 use crate::runtime::types::{ControlRequest, SmError, StateMachineCommand};
 use crate::schedule::{ScheduledCook, When};
 use crate::telemetry;
@@ -70,6 +74,9 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/timer", routing::post(handle_timer))
         .route("/temperature", routing::post(handle_temperature))
         .route("/lamp", routing::post(handle_lamp))
+        .route("/elements", routing::post(handle_elements))
+        .route("/steam", routing::post(handle_steam))
+        .route("/mode", routing::post(handle_mode))
         .route("/temperature-unit", routing::post(handle_temperature_unit))
         .route("/current-cook", routing::get(handle_current_cook))
         .route(
@@ -501,10 +508,6 @@ struct TemperatureRequest {
     celsius: f32,
 }
 
-/// The oven's range: 25–250 °C dry. A wet-bulb stage tops out lower; the
-/// oven clamps or refuses that itself.
-const TEMPERATURE_RANGE_C: std::ops::RangeInclusive<f32> = 25.0..=250.0;
-
 async fn handle_temperature(
     State(state): State<Arc<HttpState>>,
     Json(req): Json<TemperatureRequest>,
@@ -535,6 +538,82 @@ async fn handle_lamp(
     Json(req): Json<LampRequest>,
 ) -> Response {
     control(&state, "/lamp", ControlRequest::Lamp { on: req.on }).await
+}
+
+#[derive(Deserialize)]
+struct ElementsRequest {
+    top: bool,
+    rear: bool,
+    bottom: bool,
+}
+
+/// The oven runs one or two elements, never none or all three.
+async fn handle_elements(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<ElementsRequest>,
+) -> Response {
+    if !manual::elements_allowed(req.top, req.rear, req.bottom) {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "turn on one or two heating elements",
+        );
+    }
+    let request = ControlRequest::Elements {
+        top: req.top,
+        rear: req.rear,
+        bottom: req.bottom,
+    };
+    control(&state, "/elements", request).await
+}
+
+#[derive(Deserialize)]
+struct SteamRequest {
+    percent: f32,
+}
+
+async fn handle_steam(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<SteamRequest>,
+) -> Response {
+    if !(0.0..=100.0).contains(&req.percent) {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "percent must be within 0–100",
+        );
+    }
+    control(&state, "/steam", ControlRequest::Steam { pct: req.percent }).await
+}
+
+#[derive(Deserialize)]
+struct ModeRequest {
+    mode: String,
+    celsius: Option<f32>,
+}
+
+async fn handle_mode(
+    State(state): State<Arc<HttpState>>,
+    Json(req): Json<ModeRequest>,
+) -> Response {
+    let mode = req.mode.to_ascii_lowercase();
+    if mode != "wet" && mode != "dry" {
+        return text_response(StatusCode::UNPROCESSABLE_ENTITY, "mode must be wet or dry");
+    }
+    let range = bulb_range_c(&mode);
+    if req.celsius.is_some_and(|c| !range.contains(&c)) {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "celsius must be within {}–{} for {mode} bulb",
+                range.start(),
+                range.end()
+            ),
+        );
+    }
+    let request = ControlRequest::Mode {
+        mode,
+        celsius: req.celsius,
+    };
+    control(&state, "/mode", request).await
 }
 
 #[derive(Deserialize)]

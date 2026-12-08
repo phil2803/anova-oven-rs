@@ -656,17 +656,44 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           the current stage's setpoint, in its own bulb mode.
 - `POST /lamp`          — local mode, body `{ "on": true }`. The oven only
                           acts on it mid-cook.
+- `POST /elements`      — local mode, body `{ "top": false, "rear": true,
+                          "bottom": true }` (one or two on):
+                          `CMD_APO_SET_HEATING_ELEMENTS`, the current stage's
+                          heating elements.
+- `POST /steam`         — local mode, body `{ "percent": 30 }` (0–100):
+                          `CMD_APO_SET_STEAM_GENERATORS`, the current stage's
+                          steam, in the steam mode of the bulb mode the oven
+                          is in (relative humidity on the wet bulb, else
+                          steam percentage); 0 turns the generators off,
+                          except in a wet-bulb cook, which needs steam
+                          (`409`).
+- `POST /mode`          — local mode, body `{ "mode": "wet", "celsius": 65 }`:
+                          `CMD_APO_SET_TEMPERATURE_BULBS` with the other bulb
+                          mode. `celsius` is optional: the current setpoint
+                          is kept, brought into the new mode's range (dry
+                          at 180 °C becomes wet at 100 °C); during a
+                          preheat, each stage keeps its own. A wet-bulb
+                          `celsius` above 100 is refused (`422`), and so is
+                          the wet bulb with the steam off (`409`): turn
+                          steam on first. During a preheat, a stage
+                          switched from dry to wet gets 100% relative
+                          humidity, not its steam percentage.
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 
-                          All five answer `204` once sent (the ack is
+                          All eight answer `204` once sent (the ack is
                           tracked, not awaited), `409` if the oven's state
                           doesn't allow it (not cooking, no next stage) and
-                          `501` in cloud mode. During a preheat, `/timer`
-                          and `/temperature` go out as
+                          `501` in cloud mode. During a preheat, `/timer`,
+                          `/temperature`, `/elements`, `/steam` and `/mode`
+                          go out as
                           `CMD_APO_UPDATE_COOK_STAGES`, since the oven
                           copies a preheat's `SET_*` onto the cook stage
-                          after it.
+                          after it. `/elements`, `/steam` and `/mode` change
+                          both the preheat and the stage after it, so the
+                          change lasts past the preheat; `/temperature`
+                          changes only the preheat, and `/timer` only the
+                          stage after it.
 - `GET /health`         — liveness probe. Always `200`; body is
                           `{ connected, seconds_since_last_state,
                           read_timeout_secs }`. `connected` is the upstream
