@@ -682,7 +682,11 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           the running cook stops when its last stage ends
                           (as a start's `turn_off_at_end` sets it) or keeps
                           holding. The server acts on it, not the oven, so
-                          it's journalled with the cook and lasts a restart.
+                          it's journalled with the cook and lasts a restart
+                          (a failed save is reported as `command_failed`).
+                          `409` for `true` when the last stage has no timer
+                          or probe to end on, and for either once the stop
+                          has been sent.
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 

@@ -998,7 +998,6 @@
     },
     "has_entity_name": true,
     "name": "Set at the end",
-    "optimistic": true,
     "options": [
       "Keep holding",
       "Turn the oven off"
@@ -1007,7 +1006,9 @@
       "name": "anova-oven-server",
       "sw_version": "x"
     },
-    "unique_id": "anova_oven_set_at_end"
+    "state_topic": "anova/oven/state",
+    "unique_id": "anova_oven_set_at_end",
+    "value_template": "{% set t = value_json.get('turn_off_at_end') %}{{ 'None' if t is none else ('Turn the oven off' if t else 'Keep holding') }}"
   },
   "homeassistant/select/anova_oven/set_elements/config": {
     "availability": [

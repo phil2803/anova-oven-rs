@@ -477,6 +477,12 @@ pub enum StoreEvent {
         cook_key: String,
         result: Result<Option<(String, String)>, StoreError>,
     },
+    /// The store journalled (or failed to journal) a mid-cook change to
+    /// the cook's turn-off-at-end.
+    TurnOffAtEndSaved {
+        cook_id: String,
+        result: Result<(), StoreError>,
+    },
 }
 
 // ─── Transition origin (read model) ──────────────────────────────────────────

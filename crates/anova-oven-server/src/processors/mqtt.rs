@@ -866,15 +866,26 @@ fn control_request(name: &str, payload: &str) -> Result<ControlRequest, String> 
             Ok(pct) if (0.0..=100.0).contains(&pct) => Ok(ControlRequest::Steam { pct }),
             _ => Err(format!("steam wants 0–100 %, not `{payload}`")),
         },
-        "at_end" => match payload.trim().to_ascii_lowercase().as_str() {
-            "turn the oven off" | "off" => Ok(ControlRequest::AtEnd { off: true }),
-            "keep holding" | "hold" => Ok(ControlRequest::AtEnd { off: false }),
-            _ => Err(format!(
-                "at_end wants {} or {}, not `{payload}`",
-                manual::AT_END[1],
-                manual::AT_END[0]
-            )),
-        },
+        // The select's options, or `off` / `hold` for short.
+        "at_end" => {
+            let p = payload.trim();
+            let chosen = manual::AT_END
+                .iter()
+                .position(|o| o.eq_ignore_ascii_case(p))
+                .map(|i| i == manual::TURN_OFF)
+                .or(match p.to_ascii_lowercase().as_str() {
+                    "off" => Some(true),
+                    "hold" => Some(false),
+                    _ => None,
+                });
+            match chosen {
+                Some(off) => Ok(ControlRequest::AtEnd { off }),
+                None => Err(format!(
+                    "at_end wants one of {}, not `{payload}`",
+                    manual::AT_END.join(", ")
+                )),
+            }
+        }
         other => Err(format!("unknown command `{other}`")),
     }
 }
@@ -914,6 +925,7 @@ async fn publish_within(
 /// counts down without an update every second) and `stage_started_at` (so it
 /// can count up through a stage with no timer). Both come from the cook
 /// progress (see `cook_progress`), as ISO times, and are `null` without it.
+/// `turn_off_at_end` is the running cook's choice for its end.
 /// `scheduled_start` is there (`null` when there's none) even before the
 /// oven first reports.
 fn state_json(
@@ -937,6 +949,11 @@ fn state_json(
     state["recipe_title"] = cook.map(|c| c.display_name().to_string()).into();
     state["scheduled_start"] = scheduled;
     state["timer_remaining_secs"] = remaining.into();
+    // What the running cook does when it ends; `null` without a cook.
+    state["turn_off_at_end"] = cook
+        .and_then(|c| c.stages.last())
+        .map(|s| s.turn_off_at_end == Some(true))
+        .into();
     let iso = |t: Option<i64>| {
         t.and_then(|t| jiff::Timestamp::from_second(t).ok())
             .map(|t| t.to_string())

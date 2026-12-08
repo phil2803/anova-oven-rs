@@ -21,7 +21,7 @@ Usable by any MQTT client:
 | Topic | What |
 |---|---|
 | `availability` | The server's last will: `online` / `offline` |
-| `state` | The `/status` JSON, plus `connected`, `phase`, `recipe_title`, `timer_remaining_secs`, `stage_ends_at`, `stage_started_at` |
+| `state` | The `/status` JSON, plus `connected`, `phase`, `recipe_title`, `timer_remaining_secs`, `stage_ends_at`, `stage_started_at`, `turn_off_at_end` |
 | `event` | Milestones: `cook_started`, `preheat_done`, `stage_started`, `stage_waiting`, `cook_done`, `cook_stopped`, `oven_lost`, `command_failed`, `cook_scheduled`, `temp_reached`, `water_empty`, `oven_fault`; each milestone carries the cook's `started_by`, and `command_failed` the refused start's own |
 | `cmd/start` | `{"recipe_id": "…", "started_by": "…"}` (`started_by` optional) |
 | `cmd/start_manual` | `{"title": …, "stages": [...], "started_by": "…"}`: the cook as `POST /start` takes it, plus the optional `started_by`, which `POST /start` does not take |

@@ -828,8 +828,8 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 "unit_of_measurement": "%",
             }),
         ),
-        // What the running cook does when it ends. Not in the state message,
-        // so it keeps the last choice sent.
+        // What the running cook does when it ends, as the state message has
+        // it: a recipe's own choice shows too. Unknown without a cook.
         local(
             "select",
             "set_at_end",
@@ -837,7 +837,12 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
             Needs::Oven,
             json!({
                 "command_topic": topics.command("at_end"),
-                "optimistic": true,
+                "state_topic": topics.state(),
+                "value_template": format!(
+                    "{{% set t = value_json.get('turn_off_at_end') %}}{{{{ 'None' if t is none else ('{}' if t else '{}') }}}}",
+                    manual::AT_END[manual::TURN_OFF],
+                    manual::AT_END[1 - manual::TURN_OFF]
+                ),
                 "options": manual::AT_END,
             }),
         ),

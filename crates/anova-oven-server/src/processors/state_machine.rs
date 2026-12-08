@@ -56,6 +56,10 @@ pub struct SmState {
     /// The cook the server stopped because it was done and its recipe said
     /// to turn the oven off, so it's stopped once.
     pub turned_off: Option<String>,
+    /// Local mode: a mid-cook "at the end" choice, by cook ID, with `true`
+    /// = turn the oven off. It wins over a journal read that predates it,
+    /// so a refresh already on its way can't undo it.
+    pub at_end_choice: Option<(String, bool)>,
     /// Local mode: the cook set to start later.
     pub scheduled: Option<Scheduled>,
     /// The recipes have been read at least once, so a scheduled recipe
@@ -284,7 +288,7 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
             reply,
         } => {
             let (result, effects) = match set_turn_off_at_end(state, off) {
-                Ok(effect) => (Ok(()), vec![effect]),
+                Ok(effect) => (Ok(()), vec![effect, SmEffect::PublishReadModel]),
                 Err(e) => (Err(e), Vec::new()),
             };
             CommandOutcome::reply_unit_with_effects(reply, result, effects)
@@ -793,23 +797,61 @@ fn set_turn_off_at_end(state: &mut SmState, off: bool) -> Result<SmEffect, SmErr
             "only available in local mode; the server stops the cook itself".into(),
         ));
     }
-    let cook_id = state
+    let oven_cook = state
         .oven_cook
         .as_ref()
         .filter(|_| state.status.as_ref().is_some_and(|s| s.is_cooking()))
-        .map(|c| c.cook_id.clone())
         .ok_or(SmError::NotCooking)?;
-    let cook = state.current_cook.as_mut().ok_or(SmError::NotCooking)?;
-    let last = cook
-        .stages
-        .last_mut()
-        .ok_or_else(|| SmError::Conflict("the cook has no stages".into()))?;
-    last.turn_off_at_end = off.then_some(true);
+    let cook_id = oven_cook.cook_id.clone();
+    if state.current_cook.is_none() {
+        return Err(SmError::NotCooking);
+    }
+    // Once the stop is on its way, the cook ends either way.
+    if state.lifecycle == Lifecycle::StopPending
+        || state.turned_off.as_deref() == Some(cook_id.as_str())
+    {
+        return Err(SmError::Conflict(
+            "the cook has ended and the oven is being turned off".into(),
+        ));
+    }
+    // As for a recipe: only a last stage that ends by itself (a timer or
+    // the probe) can turn the oven off.
+    let ends_by_itself = oven_cook.stages.last().is_some_and(|s| {
+        s.kind != "preheat"
+            && (s.timer_added == Some(true)
+                || s.duration_secs.is_some_and(|d| d > 0)
+                || s.probe_added == Some(true))
+    });
+    if off && !ends_by_itself {
+        return Err(SmError::Conflict(
+            "turning the oven off needs a last stage that ends on a timer or the probe".into(),
+        ));
+    }
+    state.at_end_choice = Some((cook_id.clone(), off));
+    apply_at_end_choice(state);
     info!(target: "sm", off, cook_id = %cook_id, "turn off at end set");
     Ok(SmEffect::Store(StoreCommand::SetTurnOffAtEnd {
         cook_id,
         off,
     }))
+}
+
+/// Put the mid-cook "at the end" choice on the current cook's last stage,
+/// where a start puts it, if it's for the cook the oven is running.
+fn apply_at_end_choice(state: &mut SmState) {
+    let (Some((cook_id, off)), Some(oven_cook), Some(cook)) = (
+        &state.at_end_choice,
+        &state.oven_cook,
+        state.current_cook.as_mut(),
+    ) else {
+        return;
+    };
+    if &oven_cook.cook_id != cook_id {
+        return;
+    }
+    if let Some(last) = cook.stages.last_mut() {
+        last.turn_off_at_end = off.then_some(true);
+    }
 }
 
 /// Send `control` to the oven, tracked under `name` until it's acked.
@@ -1257,6 +1299,8 @@ fn reduce_store_event(state: &mut SmState, event: StoreEvent) -> Vec<SmEffect> {
             result: Ok(cook), ..
         } => {
             state.current_cook = cook;
+            // The journal may predate a choice made since.
+            apply_at_end_choice(state);
             vec![SmEffect::PublishReadModel]
         }
         StoreEvent::CurrentCookFetched {
@@ -1304,6 +1348,18 @@ fn reduce_store_event(state: &mut SmState, event: StoreEvent) -> Vec<SmEffect> {
             vec![SmEffect::PublishReadModel]
         }
         StoreEvent::ManualCookTitleResolved { .. } => Vec::new(),
+        StoreEvent::TurnOffAtEndSaved { result: Ok(()), .. } => Vec::new(),
+        // The choice holds for this run, but a restart would lose it.
+        StoreEvent::TurnOffAtEndSaved {
+            result: Err(e),
+            cook_id,
+        } => {
+            warn!(target: "sm", cook_id = %cook_id, error = %e, "turn off at end not saved");
+            vec![command_failed(
+                "at_end",
+                &format!("not saved, so a restart would forget it: {e}"),
+            )]
+        }
     }
 }
 
@@ -2885,6 +2941,148 @@ mod tests {
         .deliver();
         assert!(effects.is_empty());
         assert!(matches!(rx.blocking_recv(), Ok(Ok(()))));
+    }
+
+    /// `ControlRequest::AtEnd { off }` through `reduce_command`, as HTTP and
+    /// MQTT send it: its reply and effects.
+    fn at_end(state: &mut SmState, off: bool) -> (Result<(), SmError>, Vec<SmEffect>) {
+        let (tx, rx) = oneshot::channel();
+        let outcome = reduce_command(
+            state,
+            StateMachineCommand::Control {
+                request: ControlRequest::AtEnd { off },
+                reply: tx,
+            },
+        );
+        let effects = outcome.deliver();
+        (rx.blocking_recv().unwrap(), effects)
+    }
+
+    fn turns_off(state: &SmState) -> Option<Option<bool>> {
+        state
+            .current_cook
+            .as_ref()
+            .map(|c| c.stages.last().and_then(|s| s.turn_off_at_end))
+    }
+
+    #[test]
+    fn at_end_is_refused_in_cloud_mode_and_without_a_cook() {
+        let mut state = last_stage(false, false);
+        state.local = false;
+        assert!(matches!(
+            at_end(&mut state, true).0,
+            Err(SmError::Unsupported(_))
+        ));
+
+        let mut idle = local_state();
+        let _ = apply_apo_state(&mut idle, oven_status("idle", 0));
+        assert!(matches!(
+            at_end(&mut idle, true).0,
+            Err(SmError::NotCooking)
+        ));
+    }
+
+    #[test]
+    fn at_end_changes_the_last_stage_journals_it_and_publishes() {
+        let mut state = last_stage(false, false);
+        // Taken by its own arm, not `control`, which would panic on it.
+        let (result, effects) = at_end(&mut state, true);
+        assert!(result.is_ok());
+        assert_eq!(turns_off(&state), Some(Some(true)));
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            SmEffect::Store(StoreCommand::SetTurnOffAtEnd { cook_id, off: true }) if cook_id == "ios-c"
+        )));
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, SmEffect::PublishReadModel)));
+
+        let _ = at_end(&mut state, false);
+        assert_eq!(turns_off(&state), Some(None));
+    }
+
+    #[test]
+    fn a_refresh_from_before_the_choice_does_not_undo_it() {
+        let mut state = last_stage(false, false);
+        let stale = state.current_cook.clone();
+        let _ = at_end(&mut state, true);
+        // A fetch queued before the change is answered from the old journal.
+        let _ = reduce_store_event(
+            &mut state,
+            StoreEvent::CurrentCookFetched {
+                reason: CurrentCookReason::StartCommandAccepted,
+                result: Ok(stale),
+            },
+        );
+        assert_eq!(turns_off(&state), Some(Some(true)));
+        // So the oven is turned off when the timer ends.
+        let effects = apply_apo_state(&mut state, on_last_stage(done));
+        assert_eq!(ws_cmds(&effects), ["SetLamp { on: false }", "stop"]);
+    }
+
+    #[test]
+    fn keep_holding_mid_cook_leaves_the_oven_on() {
+        let mut state = last_stage(true, false);
+        let _ = at_end(&mut state, false);
+        assert!(ws_cmds(&apply_apo_state(&mut state, on_last_stage(done))).is_empty());
+    }
+
+    #[test]
+    fn turning_off_needs_a_last_stage_that_ends_by_itself() {
+        // A probe stage can.
+        let mut probe = last_stage(false, true);
+        assert!(at_end(&mut probe, true).0.is_ok());
+
+        // A stage with neither can't, but can keep holding.
+        let mut open = last_stage(false, false);
+        if let Some(cook) = open.oven_cook.as_mut() {
+            let last = cook.stages.last_mut().unwrap();
+            last.duration_secs = None;
+            last.timer_added = Some(false);
+        }
+        assert!(matches!(
+            at_end(&mut open, true).0,
+            Err(SmError::Conflict(_))
+        ));
+        assert!(at_end(&mut open, false).0.is_ok());
+
+        // Nor can a preheat-only cook.
+        let mut preheat = last_stage(false, false);
+        if let Some(cook) = preheat.oven_cook.as_mut() {
+            cook.stages.truncate(1);
+            cook.stages[0].kind = "preheat".into();
+            cook.stages[0].duration_secs = None;
+            cook.stages[0].timer_added = None;
+        }
+        assert!(matches!(
+            at_end(&mut preheat, true).0,
+            Err(SmError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn at_end_is_refused_once_the_stop_is_sent() {
+        let mut state = last_stage(true, false);
+        let _ = apply_apo_state(&mut state, on_last_stage(done));
+        assert_eq!(state.lifecycle, Lifecycle::StopPending);
+        assert!(matches!(
+            at_end(&mut state, false).0,
+            Err(SmError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn a_choice_the_store_could_not_save_is_reported() {
+        let mut state = last_stage(false, false);
+        let effects = reduce_store_event(
+            &mut state,
+            StoreEvent::TurnOffAtEndSaved {
+                cook_id: "ios-c".into(),
+                result: Err(StoreError::Other("disk full".into())),
+            },
+        );
+        assert_eq!(failures(&effects).len(), 1);
+        assert_eq!(failures(&effects)[0].0, "at_end");
     }
 
     #[test]

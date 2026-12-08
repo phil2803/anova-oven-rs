@@ -583,8 +583,8 @@ fn turn_off_at_end_can_change_mid_cook_and_lasts_a_restart() {
     store
         .cook_started("ios-cook", &saved.id, extras, ts("2026-10-15T18:00:00Z"))
         .unwrap();
-    // Another cook's change is ignored; this cook's sticks, across a restart.
-    store.set_turn_off_at_end("other-cook", false).unwrap();
+    // Another cook's change is refused; this cook's sticks, across a restart.
+    assert!(store.set_turn_off_at_end("other-cook", false).is_err());
     let last_stage = |store: &mut LocalStore| {
         store
             .current_cook(
