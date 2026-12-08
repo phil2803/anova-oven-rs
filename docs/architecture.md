@@ -673,7 +673,11 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           is kept, brought into the new mode's range (dry
                           at 180 °C becomes wet at 100 °C); during a
                           preheat, each stage keeps its own. A wet-bulb
-                          `celsius` above 100 is refused (`422`).
+                          `celsius` above 100 is refused (`422`), and so is
+                          the wet bulb with the steam off (`409`): turn
+                          steam on first. During a preheat, a stage
+                          switched from dry to wet gets 100% relative
+                          humidity, not its steam percentage.
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 

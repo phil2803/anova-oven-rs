@@ -284,7 +284,7 @@ pub fn steam_generators_payload(bulbs_mode: &str, pct: f32) -> serde_json::Value
 }
 
 /// A stage's steam setpoint, whichever steam mode it is in (0 = none).
-fn stage_steam_pct(raw: &serde_json::Value) -> f32 {
+pub fn stage_steam_pct(raw: &serde_json::Value) -> f32 {
     let sg = &raw["steamGenerators"];
     let key = match sg["mode"].as_str() {
         Some("steam-percentage") => "steamPercentage",
@@ -294,13 +294,23 @@ fn stage_steam_pct(raw: &serde_json::Value) -> f32 {
     sg[key]["setpoint"].as_f64().unwrap_or(0.0) as f32
 }
 
+/// The relative humidity a stage switched to the wet bulb gets: what sous
+/// vide cooks at.
+pub const WET_BULB_HUMIDITY_PCT: f32 = 100.0;
+
 /// An oven stage switched to `mode` bulb at `celsius`. Its steam moves to
-/// the new mode's steam mode at the same setpoint.
+/// the new mode's steam mode. Steam percentage and relative humidity aren't
+/// the same scale, so dry → wet takes [`WET_BULB_HUMIDITY_PCT`], not the
+/// old number; wet → dry keeps the number as a steam percentage.
 pub fn with_bulbs_mode(raw: &serde_json::Value, mode: &str, celsius: f32) -> serde_json::Value {
     let mut stage = raw.clone();
     stage["temperatureBulbs"]["mode"] = mode.into();
     stage["temperatureBulbs"][mode]["setpoint"] = setpoint_json(celsius);
-    if let Some(sg) = steam_generators_json(mode, stage_steam_pct(raw)) {
+    let pct = match stage_steam_pct(raw) {
+        p if p > 0.0 && mode == "wet" && !is_wet_bulb(raw) => WET_BULB_HUMIDITY_PCT,
+        p => p,
+    };
+    if let Some(sg) = steam_generators_json(mode, pct) {
         stage["steamGenerators"] = sg;
     }
     stage
@@ -460,7 +470,10 @@ pub fn update_cook_stages_json(
 
 #[cfg(test)]
 mod tests {
-    use super::{restore_end_flags, setpoint_celsius, stage_from_json};
+    use super::{
+        restore_end_flags, setpoint_celsius, stage_from_json, with_bulbs_mode, with_steam,
+        WET_BULB_HUMIDITY_PCT,
+    };
 
     #[test]
     fn a_fahrenheit_setpoint_keeps_its_precision() {
@@ -507,5 +520,31 @@ mod tests {
         }));
         restore_end_flags(&mut preheat);
         assert_eq!((preheat.timer_added, preheat.probe_added), (None, None));
+    }
+
+    #[test]
+    fn a_bulb_mode_switch_moves_the_steam_to_the_new_steam_mode() {
+        let dry = serde_json::json!({
+            "type": "cook",
+            "temperatureBulbs": { "mode": "dry", "dry": { "setpoint": { "celsius": 180 } } },
+            "steamGenerators": { "mode": "steam-percentage", "steamPercentage": { "setpoint": 30 } },
+        });
+        // Dry → wet: the humidity sous vide cooks at, not 30 % humidity.
+        let wet = with_bulbs_mode(&dry, "wet", 65.0);
+        assert_eq!(wet["steamGenerators"]["mode"], "relative-humidity");
+        assert_eq!(
+            wet["steamGenerators"]["relativeHumidity"]["setpoint"],
+            WET_BULB_HUMIDITY_PCT
+        );
+        // Wet → wet keeps the humidity it had.
+        let wet = with_steam(&wet, 80.0);
+        assert_eq!(
+            with_bulbs_mode(&wet, "wet", 60.0)["steamGenerators"]["relativeHumidity"]["setpoint"],
+            80.0
+        );
+        // Wet → dry keeps the number, as a steam percentage.
+        let back = with_bulbs_mode(&wet, "dry", 180.0);
+        assert_eq!(back["steamGenerators"]["mode"], "steam-percentage");
+        assert_eq!(back["steamGenerators"]["steamPercentage"]["setpoint"], 80.0);
     }
 }
