@@ -662,13 +662,18 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           heating elements.
 - `POST /steam`         — local mode, body `{ "percent": 30 }` (0–100):
                           `CMD_APO_SET_STEAM_GENERATORS`, the current stage's
-                          steam, in its own steam mode (relative humidity in
-                          a wet-bulb stage, else steam percentage); 0 turns
-                          the generators off.
+                          steam, in the steam mode of the bulb mode the oven
+                          is in (relative humidity on the wet bulb, else
+                          steam percentage); 0 turns the generators off,
+                          except in a wet-bulb cook, which needs steam
+                          (`409`).
 - `POST /mode`          — local mode, body `{ "mode": "wet", "celsius": 65 }`:
                           `CMD_APO_SET_TEMPERATURE_BULBS` with the other bulb
-                          mode. `celsius` is optional (default: the current
-                          setpoint); wet bulb above 100 °C is refused (`409`).
+                          mode. `celsius` is optional: the current setpoint
+                          is kept, brought into the new mode's range (dry
+                          at 180 °C becomes wet at 100 °C); during a
+                          preheat, each stage keeps its own. A wet-bulb
+                          `celsius` above 100 is refused (`422`).
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
 
@@ -680,7 +685,11 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           go out as
                           `CMD_APO_UPDATE_COOK_STAGES`, since the oven
                           copies a preheat's `SET_*` onto the cook stage
-                          after it.
+                          after it. `/elements`, `/steam` and `/mode` change
+                          both the preheat and the stage after it, so the
+                          change lasts past the preheat; `/temperature`
+                          changes only the preheat, and `/timer` only the
+                          stage after it.
 - `GET /health`         — liveness probe. Always `200`; body is
                           `{ connected, seconds_since_last_state,
                           read_timeout_secs }`. `connected` is the upstream

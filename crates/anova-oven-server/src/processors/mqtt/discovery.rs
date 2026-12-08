@@ -819,7 +819,8 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
             json!({
                 "command_topic": topics.command("steam"),
                 "state_topic": topics.state(),
-                "value_template": "{% set s = value_json.get('steam_target_pct') %}{{ s | round(0) | int if s is not none else 'None' }}",
+                // Idle generators = no steam: 0, not unknown.
+                "value_template": "{% set s = value_json.get('steam_target_pct') %}{% if value_json.get('steam_generator_mode') == 'idle' %}0{% elif s is not none %}{{ s | round(0) | int }}{% else %}None{% endif %}",
                 "min": 0,
                 "max": 100,
                 "step": 1,

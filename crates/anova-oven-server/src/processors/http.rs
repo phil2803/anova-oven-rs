@@ -22,6 +22,10 @@ use tracing::{debug, info, trace, warn};
 use crate::cook_progress::CookProgressMsg;
 use crate::liveness::Liveness;
 use crate::processors::local_store::{RecipeDraft, RecipeError, RecipeFiles, RecipePatch};
+use crate::processors::mqtt::manual;
+// The oven's range is 25–250 °C dry. A wet-bulb stage tops out lower: the
+// mode change checks that; a plain temperature change leaves it to the oven.
+use crate::protocol::stages::{bulb_range_c, TEMPERATURE_RANGE_C};
 use crate::runtime::types::{ControlRequest, SmError, StateMachineCommand};
 use crate::schedule::{ScheduledCook, When};
 use crate::telemetry;
@@ -504,10 +508,6 @@ struct TemperatureRequest {
     celsius: f32,
 }
 
-/// The oven's range: 25–250 °C dry. A wet-bulb stage tops out lower; the
-/// oven clamps or refuses that itself.
-const TEMPERATURE_RANGE_C: std::ops::RangeInclusive<f32> = 25.0..=250.0;
-
 async fn handle_temperature(
     State(state): State<Arc<HttpState>>,
     Json(req): Json<TemperatureRequest>,
@@ -552,11 +552,7 @@ async fn handle_elements(
     State(state): State<Arc<HttpState>>,
     Json(req): Json<ElementsRequest>,
 ) -> Response {
-    let on = [req.top, req.rear, req.bottom]
-        .iter()
-        .filter(|e| **e)
-        .count();
-    if !(1..=2).contains(&on) {
+    if !manual::elements_allowed(req.top, req.rear, req.bottom) {
         return text_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "turn on one or two heating elements",
@@ -602,13 +598,15 @@ async fn handle_mode(
     if mode != "wet" && mode != "dry" {
         return text_response(StatusCode::UNPROCESSABLE_ENTITY, "mode must be wet or dry");
     }
-    if req
-        .celsius
-        .is_some_and(|c| !TEMPERATURE_RANGE_C.contains(&c))
-    {
+    let range = bulb_range_c(&mode);
+    if req.celsius.is_some_and(|c| !range.contains(&c)) {
         return text_response(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "celsius must be within 25–250",
+            format!(
+                "celsius must be within {}–{} for {mode} bulb",
+                range.start(),
+                range.end()
+            ),
         );
     }
     let request = ControlRequest::Mode {

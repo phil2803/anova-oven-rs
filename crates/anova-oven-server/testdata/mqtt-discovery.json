@@ -676,7 +676,7 @@
     "step": 1,
     "unique_id": "anova_oven_set_steam",
     "unit_of_measurement": "%",
-    "value_template": "{% set s = value_json.get('steam_target_pct') %}{{ s | round(0) | int if s is not none else 'None' }}"
+    "value_template": "{% set s = value_json.get('steam_target_pct') %}{% if value_json.get('steam_generator_mode') == 'idle' %}0{% elif s is not none %}{{ s | round(0) | int }}{% else %}None{% endif %}"
   },
   "homeassistant/number/anova_oven/set_temperature/config": {
     "availability": [

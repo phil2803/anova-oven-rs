@@ -238,39 +238,71 @@ pub fn heating_elements_payload(top: bool, rear: bool, bottom: bool) -> serde_js
     })
 }
 
-/// A stage's `steamGenerators` for `pct`, keeping the stage's own steam mode
-/// (relative-humidity in a wet-bulb cook, else steam-percentage). `None` = no
+/// The setpoints a cook takes, in °C.
+pub const TEMPERATURE_RANGE_C: std::ops::RangeInclusive<f32> = 25.0..=250.0;
+/// The setpoints a wet-bulb (sous vide) cook takes, in °C.
+pub const WET_BULB_RANGE_C: std::ops::RangeInclusive<f32> = 25.0..=100.0;
+
+/// The setpoint range for bulb `mode` (`"wet"` or `"dry"`).
+pub fn bulb_range_c(mode: &str) -> std::ops::RangeInclusive<f32> {
+    if mode == "wet" {
+        WET_BULB_RANGE_C
+    } else {
+        TEMPERATURE_RANGE_C
+    }
+}
+
+/// Whether an oven stage cooks on the wet bulb.
+pub fn is_wet_bulb(raw: &serde_json::Value) -> bool {
+    raw["temperatureBulbs"]["mode"].as_str() == Some("wet")
+}
+
+/// An oven stage's setpoint, in the bulb mode it uses.
+pub fn stage_setpoint_c(raw: &serde_json::Value) -> Option<f32> {
+    let bulbs = &raw["temperatureBulbs"];
+    let mode = bulbs["mode"].as_str().unwrap_or("dry");
+    setpoint_celsius(&bulbs[mode]["setpoint"]).map(|c| c as f32)
+}
+
+/// `steamGenerators` for `pct` in a `bulbs_mode` (`"wet"`/`"dry"`) cook:
+/// relative humidity on the wet bulb, else steam percentage. `None` = no
 /// steam, which a stage shows by leaving `steamGenerators` out.
-pub fn steam_generators_json(raw: &serde_json::Value, pct: f32) -> Option<serde_json::Value> {
+pub fn steam_generators_json(bulbs_mode: &str, pct: f32) -> Option<serde_json::Value> {
     if pct <= 0.0 {
         return None;
     }
-    let wet = raw["temperatureBulbs"]["mode"].as_str() == Some("wet");
-    let mode = match raw["steamGenerators"]["mode"].as_str() {
-        Some(m @ ("steam-percentage" | "relative-humidity")) => m.to_string(),
-        _ if wet => "relative-humidity".to_string(),
-        _ => "steam-percentage".to_string(),
-    };
-    let key = if mode == "relative-humidity" {
-        "relativeHumidity"
+    Some(if bulbs_mode == "wet" {
+        serde_json::json!({ "mode": "relative-humidity", "relativeHumidity": { "setpoint": pct } })
     } else {
-        "steamPercentage"
-    };
-    let mut sg = serde_json::json!({ "mode": mode });
-    sg[key] = serde_json::json!({ "setpoint": pct });
-    Some(sg)
+        serde_json::json!({ "mode": "steam-percentage", "steamPercentage": { "setpoint": pct } })
+    })
 }
 
 /// `CMD_APO_SET_STEAM_GENERATORS`'s payload. Steam off = mode `idle`.
-pub fn steam_generators_payload(raw: &serde_json::Value, pct: f32) -> serde_json::Value {
-    steam_generators_json(raw, pct).unwrap_or_else(|| serde_json::json!({ "mode": "idle" }))
+pub fn steam_generators_payload(bulbs_mode: &str, pct: f32) -> serde_json::Value {
+    steam_generators_json(bulbs_mode, pct).unwrap_or_else(|| serde_json::json!({ "mode": "idle" }))
 }
 
-/// An oven stage switched to `mode` bulb at `celsius`.
+/// A stage's steam setpoint, whichever steam mode it is in (0 = none).
+fn stage_steam_pct(raw: &serde_json::Value) -> f32 {
+    let sg = &raw["steamGenerators"];
+    let key = match sg["mode"].as_str() {
+        Some("steam-percentage") => "steamPercentage",
+        Some("relative-humidity") => "relativeHumidity",
+        _ => return 0.0,
+    };
+    sg[key]["setpoint"].as_f64().unwrap_or(0.0) as f32
+}
+
+/// An oven stage switched to `mode` bulb at `celsius`. Its steam moves to
+/// the new mode's steam mode at the same setpoint.
 pub fn with_bulbs_mode(raw: &serde_json::Value, mode: &str, celsius: f32) -> serde_json::Value {
     let mut stage = raw.clone();
     stage["temperatureBulbs"]["mode"] = mode.into();
     stage["temperatureBulbs"][mode]["setpoint"] = setpoint_json(celsius);
+    if let Some(sg) = steam_generators_json(mode, stage_steam_pct(raw)) {
+        stage["steamGenerators"] = sg;
+    }
     stage
 }
 
@@ -289,7 +321,8 @@ pub fn with_elements(
 /// An oven stage with its steam changed (removed at 0 %).
 pub fn with_steam(raw: &serde_json::Value, pct: f32) -> serde_json::Value {
     let mut stage = raw.clone();
-    match steam_generators_json(raw, pct) {
+    let bulbs_mode = if is_wet_bulb(raw) { "wet" } else { "dry" };
+    match steam_generators_json(bulbs_mode, pct) {
         Some(sg) => stage["steamGenerators"] = sg,
         None => {
             if let Some(o) = stage.as_object_mut() {
