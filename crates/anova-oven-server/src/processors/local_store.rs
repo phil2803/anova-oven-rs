@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
+use crate::protocol::stages::bulb_range_c;
 use crate::runtime::types::{
     CookExtras, OvenCook, StartedFrom, StoreCommand, StoreError, StoreEvent,
 };
@@ -623,18 +624,20 @@ pub fn normalize(mut recipe: Recipe) -> Result<Recipe, RecipeError> {
         if stage.kind != "preheat" && stage.kind != "cook" {
             return invalid(format!("step {n}: kind must be preheat or cook"));
         }
-        let wet = stage.temperature_bulbs_mode.as_deref() == Some("wet");
+        let mode = stage.temperature_bulbs_mode.as_deref().unwrap_or("dry");
         // Sous vide tops out at 100 °C on the original Precision Oven.
-        let (range, what) = if wet {
-            (
-                25.0..=100.0,
-                "sous vide temperature must be within 25–100 °C",
-            )
-        } else {
-            (25.0..=250.0, "temperature must be within 25–250 °C")
-        };
+        let range = bulb_range_c(mode);
         if !range.contains(&stage.temperature_c) {
-            return invalid(format!("step {n}: {what}"));
+            let what = if mode == "wet" {
+                "sous vide temperature"
+            } else {
+                "temperature"
+            };
+            return invalid(format!(
+                "step {n}: {what} must be within {}–{} °C",
+                range.start(),
+                range.end()
+            ));
         }
         if !(0.0..=100.0).contains(&stage.steam_pct) {
             return invalid(format!("step {n}: steam must be within 0–100 %"));

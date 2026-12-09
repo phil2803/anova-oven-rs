@@ -88,10 +88,18 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
   steam, timer remaining, current recipe, step, step description, **step
   ends at** (a timestamp, so the phone counts down without a state update
   every second), firmware, selected recipe, manual cook, scheduled recipe,
-  scheduled start.
+  scheduled start, heating elements (those heating at the moment, named as
+  the heating-element selects name them, e.g. `Top + rear`, or `Off`; they
+  cycle), fan speed and steam mode (`idle`,
+  `steam-percentage` or `relative-humidity`).
 - **Binary sensors:** connected, cooking, door, water tank empty, next step
   ready, descale required, problem (the oven's fault flags, listed in its
-  `faults` attribute).
+  `faults` attribute), vent.
+- **Diagnostics:** top and bottom bulb temperatures, boiler and evaporator
+  temperature and power, and wet bulb dose failed. The readings are
+  disabled by default (they update with every state message); enable them
+  on the device page if wanted. Wet bulb dose failed is enabled, so it can
+  be alerted on.
 - **Selects:** recipe, set mode, set heating elements and set at the end
   (the running cook), and the manual cook's mode, heating elements, preheat,
   how it ends and what happens at the end. Set at the end shows the running
@@ -100,11 +108,19 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
   heating at the moment, not the stage's choice.
 - **Numbers:** set temperature, set timer and set steam (the running cook),
   the manual cook's temperature, steam, timer and probe target, and start in
-  minutes.
+  minutes. The manual temperature goes up to 250 °C, or 100 °C (212 °F)
+  while the manual mode is sous vide: the server re-announces its range
+  when the mode changes, and picking sous vide brings a higher setpoint
+  down to 100 °C.
 - **Text:** start at time (`HH:MM`).
 - **Buttons:** start (the selected recipe), start manual cook, start in,
   start at, start scheduled cook now, cancel scheduled start, stop, next
-  step.
+  step, and descale (a config button, so it stays off default dashboards).
+  Descale only **opens** the oven's descale program, and only with the oven
+  idle and no cook scheduled. The program pumps about 4 L of water into the
+  cavity, so put a tray on the bottom first, then press Start on the oven.
+  The descale screen can't be left remotely: once it's open, someone has to
+  go to the oven.
 - **Light:** lamp.
 - **Event:** cook, carrying the milestones.
 

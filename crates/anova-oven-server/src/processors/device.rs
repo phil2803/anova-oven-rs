@@ -525,6 +525,7 @@ fn control_command(control: OvenControl) -> (&'static str, Option<serde_json::Va
         OvenControl::SetSteamGenerators { payload } => {
             ("CMD_APO_SET_STEAM_GENERATORS", Some(payload))
         }
+        OvenControl::StartDescale => ("CMD_APO_START_DESCALE", None),
     }
 }
 

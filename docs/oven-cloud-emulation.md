@@ -110,8 +110,8 @@ app-side `EVENT_APO_STATE` ([oven-websocket-api.md](oven-websocket-api.md#event_
 plus a `cook` block while a cook is active. `data` is `{version, updatedTimestamp,
 systemInfo, state, nodes, cook}`; timestamps are UTC.
 
-- **`state.mode`** is `idle` or `cook` in everything seen. The oven also
-  has a descale mode (`CMD_APO_START_DESCALE`, untested), so an emulator
+- **`state.mode`** is `idle` or `cook` in a cook, and `descale` while the
+  descale program runs (`CMD_APO_START_DESCALE`, below), so an emulator
   should expect other values. `state.temperatureUnit` is `F` or `C`.
   Temperatures are always reported in both units regardless.
 - **`state.processedCommandIds`** holds the last 10 command IDs the oven has
@@ -241,12 +241,14 @@ as one text frame. The `id` should be unique: it is what comes back in
 | `CMD_APO_SET_REPORT_STATE_RATE` | `{"idle": 30, "cooking": 10}` | See `state` above. |
 | `CMD_APO_SET_TIME_ZONE` | see `timezone` | Acked and applied to the oven's clock. |
 | `CMD_APO_REQUEST_DIAGNOSTIC` | `{"command": "reset-reason"}` | Answered with `diagnostic`. |
+| `CMD_APO_START_DESCALE` | none | Idle oven: acked, and `mode: descale` at once, but the oven only **opens** its descale screen ("place tray on bottom") and waits for Start on its own panel, so it can't run unattended. After Start: a 35-minute countdown, then back to `idle` with `boilerDescaleRequired: false`. The run pumped about 4 L from the tank **into the cavity**; put a deep tray on the bottom first. |
+| `CMD_APO_STOP` while descaling | none | Acked, but the oven stayed on the descale screen (tried before Start was pressed). Leave it from the oven's panel. |
 
 `CMD_APO_SET_TEMPERATURE_BULBS` with the other mode (`/mode`, dry to wet
 bulb at 100 °C or less) switched a running cook to sous vide (APO v1,
 firmware 2.1.16).
 
-Not tried: `_START_DESCALE`, `_ABORT_DESCALE`,
+Not tried: `_ABORT_DESCALE`,
 `_OTA`, `_UPDATE_COOK_STAGE` (singular), `_SET_REPORT_STATE_RATE_DEFAULT`.
 
 **Lamp preference takes `{"on": bool}`, not `{"preference": "on"|"off"}`.**

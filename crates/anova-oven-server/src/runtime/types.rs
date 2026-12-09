@@ -139,6 +139,7 @@ impl ControlRequest {
             ControlRequest::Steam { .. } => "steam",
             ControlRequest::Mode { .. } => "mode",
             ControlRequest::AtEnd { .. } => "at_end",
+            ControlRequest::Descale => "descale",
         }
     }
 }
@@ -185,6 +186,9 @@ pub enum ControlRequest {
     AtEnd {
         off: bool,
     },
+    /// Open the oven's descale program. The oven then asks for a tray and
+    /// waits for Start on its own panel; idle only.
+    Descale,
 }
 
 /// A command for the oven itself, as the device side sends it.
@@ -218,6 +222,8 @@ pub enum OvenControl {
     SetSteamGenerators {
         payload: serde_json::Value,
     },
+    /// `CMD_APO_START_DESCALE`, which takes no payload.
+    StartDescale,
 }
 
 #[derive(Debug)]

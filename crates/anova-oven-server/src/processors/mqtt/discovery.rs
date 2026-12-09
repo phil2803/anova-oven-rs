@@ -3,7 +3,8 @@
 //! Every config is retained under
 //! `<discovery prefix>/<component>/<device id>/<object>/config`, the device
 //! id being `anova_oven` unless `ANOVA_MQTT_DEVICE_ID` says otherwise. Entities
-//! only local mode can drive (next step, lamp, set temperature, set timer)
+//! only local mode can drive (next step, lamp, set temperature, set timer,
+//! descale)
 //! get an empty retained config in cloud mode, which removes them, so Home
 //! Assistant never shows a control the cloud will refuse.
 //!
@@ -11,10 +12,13 @@
 //! Changing one orphans the user's entity, which is why a snapshot test
 //! (`testdata/mqtt-discovery.json`) pins the whole set.
 
+use std::ops::RangeInclusive;
+
 use serde_json::{json, Value};
 
 use super::manual;
 use super::milestones::EVENT_TYPES;
+use crate::protocol::stages::TEMPERATURE_RANGE_C;
 
 /// The topics under the server's prefix and Home Assistant's.
 #[derive(Clone, Debug)]
@@ -83,6 +87,9 @@ enum Needs {
     Server,
     /// The server and the oven.
     Oven,
+    /// The server and an idle oven (not cooking or descaling) with no cook
+    /// scheduled.
+    OvenIdle,
     /// The server, the oven, and a step waiting for the user.
     WaitingStage,
     /// The server and a scheduled cook.
@@ -103,14 +110,16 @@ struct Entity {
 
 /// `(topic, payload)` for every discovery config. `options` are the recipe
 /// select's options; `unit` is the oven's display unit (`C` or `F`), which
-/// the temperature numbers take.
+/// the temperature numbers take. `manual_wet` is whether the manual cook is
+/// sous vide (wet bulb), whose temperature box then stops at 100 °C.
 pub fn configs(
     topics: &Topics,
     local: bool,
     options: &[String],
     unit: &str,
+    manual_wet: bool,
 ) -> Vec<(String, String)> {
-    entities(topics, options, unit)
+    entities(topics, options, unit, manual_wet)
         .into_iter()
         .map(|e| {
             let topic = topics.config(e.component, e.object);
@@ -127,10 +136,19 @@ pub fn configs(
 /// The recipe select's config alone, republished when the recipes change.
 /// It doesn't depend on the unit.
 pub fn select_config(topics: &Topics, options: &[String]) -> (String, String) {
-    configs(topics, true, options, "C")
+    configs(topics, true, options, "C", false)
         .into_iter()
         .find(|(topic, _)| topic == &topics.config("select", "recipe"))
         .expect("the recipe select is always present")
+}
+
+/// The manual temperature number's config alone, republished when the
+/// manual cook switches between dry and wet bulb, so its range follows.
+pub fn manual_temperature_config(topics: &Topics, unit: &str, wet: bool) -> (String, String) {
+    configs(topics, true, &[], unit, wet)
+        .into_iter()
+        .find(|(topic, _)| topic == &topics.config("number", "manual_temperature"))
+        .expect("the manual temperature number is always present")
 }
 
 fn config(topics: &Topics, e: &Entity) -> Value {
@@ -139,6 +157,9 @@ fn config(topics: &Topics, e: &Entity) -> Value {
     let on_state = match e.needs {
         Needs::Server => None,
         Needs::Oven | Needs::WaitingStage => Some("value_json.connected"),
+        Needs::OvenIdle => Some(
+            "value_json.connected and value_json.mode == 'idle' and not value_json.scheduled_start",
+        ),
         Needs::Scheduled => Some("value_json.scheduled_start"),
         Needs::OvenScheduled => Some("value_json.connected and value_json.scheduled_start"),
     };
@@ -275,6 +296,11 @@ fn temperature_number(
     v
 }
 
+/// A °C setpoint range as the whole degrees a number entity takes.
+fn whole(range: RangeInclusive<f32>) -> (u32, u32) {
+    (*range.start() as u32, *range.end() as u32)
+}
+
 /// A °C sensor, shown to the degree whatever Home Assistant converts it to.
 fn celsius() -> Value {
     json!({
@@ -285,7 +311,56 @@ fn celsius() -> Value {
     })
 }
 
-fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
+/// A watts sensor.
+fn watts() -> Value {
+    json!({
+        "device_class": "power",
+        "unit_of_measurement": "W",
+        "state_class": "measurement",
+        "suggested_display_precision": 0,
+    })
+}
+
+/// `fields`, kept off Home Assistant's default dashboards.
+fn diagnostic(mut fields: Value) -> Value {
+    fields["entity_category"] = "diagnostic".into();
+    fields
+}
+
+/// A [`diagnostic`] reading, also disabled until the user enables it: these
+/// update with every state message, and most users never look at them, so
+/// they stay out of the recorder unless wanted.
+fn diagnostic_off(fields: Value) -> Value {
+    let mut fields = diagnostic(fields);
+    fields["enabled_by_default"] = false.into();
+    fields
+}
+
+/// The Heating elements sensor's template: the elements heating at the
+/// moment, named as the heating-element selects name them
+/// ([`manual::ELEMENTS`]), so an automation can compare the two. `Off` when
+/// none is; the oven never runs all three, but they'd read as
+/// `Top + rear + bottom`.
+fn heating_elements_template() -> String {
+    let key = |(top, rear, bottom): (bool, bool, bool)| {
+        format!("{}{}{}", u8::from(top), u8::from(rear), u8::from(bottom))
+    };
+    let names: Vec<String> = manual::ELEMENTS
+        .iter()
+        .zip(manual::ELEMENTS_ON)
+        .map(|(name, on)| format!("'{}': '{name}'", key(on)))
+        .collect();
+    let on = |element: &str| format!("('1' if value_json.heating_element_{element}_on else '0')");
+    format!(
+        "{{% set k = {} ~ {} ~ {} %}}{{{{ {{'000': 'Off', {}}}.get(k, 'Top + rear + bottom') }}}}",
+        on("top"),
+        on("rear"),
+        on("bottom"),
+        names.join(", "),
+    )
+}
+
+fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -> Vec<Entity> {
     let entity = |component, object, name, needs, fields| Entity {
         component,
         object,
@@ -478,14 +553,11 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
             "firmware",
             "Firmware",
             Needs::Oven,
-            reading(
+            diagnostic(reading(
                 topics,
                 "firmware_version",
-                json!({
-                    "entity_category": "diagnostic",
-                    "icon": "mdi:chip",
-                }),
-            ),
+                json!({ "icon": "mdi:chip" }),
+            )),
         ),
         entity(
             "binary_sensor",
@@ -497,6 +569,106 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 "value_json.boiler_descale_required",
                 Some("problem"),
             ),
+        ),
+        // How the oven is heating: elements, fan, vent, steam.
+        entity(
+            "sensor",
+            "heating_elements",
+            "Heating elements",
+            Needs::Oven,
+            json!({
+                "state_topic": topics.state(),
+                // The elements heating at the moment; they cycle.
+                "value_template": heating_elements_template(),
+                "icon": "mdi:heating-coil",
+            }),
+        ),
+        entity(
+            "sensor",
+            "fan_speed",
+            "Fan speed",
+            Needs::Oven,
+            reading(
+                topics,
+                "fan_speed",
+                json!({ "unit_of_measurement": "%", "state_class": "measurement", "icon": "mdi:fan" }),
+            ),
+        ),
+        entity(
+            "binary_sensor",
+            "vent_open",
+            "Vent",
+            Needs::Oven,
+            on_off(topics, "value_json.vent_open", Some("opening")),
+        ),
+        entity(
+            "sensor",
+            "steam_mode",
+            "Steam mode",
+            Needs::Oven,
+            reading(
+                topics,
+                "steam_generator_mode",
+                json!({
+                    "device_class": "enum",
+                    "options": ["idle", "steam-percentage", "relative-humidity"],
+                    "icon": "mdi:kettle-steam",
+                }),
+            ),
+        ),
+        // The oven's internals, for diagnosing it.
+        entity(
+            "sensor",
+            "top_bulb_temperature",
+            "Top bulb temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "dry_top_temperature_c", celsius())),
+        ),
+        entity(
+            "sensor",
+            "bottom_bulb_temperature",
+            "Bottom bulb temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "dry_bottom_temperature_c", celsius())),
+        ),
+        entity(
+            "sensor",
+            "boiler_temperature",
+            "Boiler temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "boiler_celsius", celsius())),
+        ),
+        entity(
+            "sensor",
+            "boiler_power",
+            "Boiler power",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "boiler_watts", watts())),
+        ),
+        entity(
+            "sensor",
+            "evaporator_temperature",
+            "Evaporator temperature",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "evaporator_celsius", celsius())),
+        ),
+        entity(
+            "sensor",
+            "evaporator_power",
+            "Evaporator power",
+            Needs::Oven,
+            diagnostic_off(reading(topics, "evaporator_watts", watts())),
+        ),
+        entity(
+            "binary_sensor",
+            "wet_bulb_dose_failed",
+            "Wet bulb dose failed",
+            Needs::Oven,
+            diagnostic(on_off(
+                topics,
+                "value_json.wet_bulb_dose_failed",
+                Some("problem"),
+            )),
         ),
         // Choosing and starting a recipe.
         entity(
@@ -535,7 +707,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 topics.manual(),
                 "temperature_c",
                 topics.command("manual/temperature"),
-                (25, 250),
+                whole(manual::temperature_range_c(manual_wet)),
                 unit,
             ),
         ),
@@ -734,6 +906,20 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
             Needs::WaitingStage,
             json!({ "command_topic": topics.command("next_stage") }),
         ),
+        // Opens the descale program; it runs only once Start is pressed on
+        // the oven, so this can't start one unattended.
+        local(
+            "button",
+            "descale",
+            "Descale",
+            Needs::OvenIdle,
+            json!({
+                "command_topic": topics.command("descale"),
+                "payload_press": "START",
+                "entity_category": "config",
+                "icon": "mdi:water-sync",
+            }),
+        ),
         local(
             "light",
             "lamp",
@@ -756,7 +942,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 topics.state(),
                 "target_temperature_c",
                 topics.command("temperature"),
-                (25, 250),
+                whole(TEMPERATURE_RANGE_C),
                 unit,
             ),
         ),
@@ -869,7 +1055,13 @@ mod tests {
     }
 
     fn render_in(local: bool, unit: &str) -> Value {
-        let configs = configs(&topics(), local, &["Bread".into(), "Toast".into()], unit);
+        let configs = configs(
+            &topics(),
+            local,
+            &["Bread".into(), "Toast".into()],
+            unit,
+            false,
+        );
         Value::Object(
             configs
                 .into_iter()
@@ -895,7 +1087,7 @@ mod tests {
             device_id: "anova_outdoor_oven".into(),
             device_name: "Anova Outdoor Oven".into(),
         };
-        let configs = configs(&topics, true, &[], "C");
+        let configs = configs(&topics, true, &[], "C", false);
         assert!(!configs.is_empty());
         for (topic, payload) in configs {
             assert!(
@@ -959,6 +1151,7 @@ mod tests {
             removed,
             [
                 "homeassistant/button/anova_oven/cancel_scheduled_start/config",
+                "homeassistant/button/anova_oven/descale/config",
                 "homeassistant/button/anova_oven/next_stage/config",
                 "homeassistant/button/anova_oven/start_at/config",
                 "homeassistant/button/anova_oven/start_in/config",
@@ -991,6 +1184,21 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), count);
+    }
+
+    /// While the manual cook is sous vide, its temperature box stops at the
+    /// wet bulb's 100 °C (212 °F), so Home Assistant refuses more itself.
+    #[test]
+    fn a_sous_vide_manual_cook_tops_out_at_100() {
+        for (unit, dry, wet) in [("C", 250.0, 100.0), ("F", 482.0, 212.0)] {
+            let max = |manual_wet| {
+                let (_, payload) = manual_temperature_config(&topics(), unit, manual_wet);
+                serde_json::from_str::<Value>(&payload).unwrap()["max"]
+                    .as_f64()
+                    .unwrap()
+            };
+            assert_eq!((max(false), max(true)), (dry, wet), "{unit}");
+        }
     }
 
     #[test]

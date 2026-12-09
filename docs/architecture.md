@@ -689,10 +689,16 @@ without the prefix: `GET /status` is `GET /api/status`. (The pico's own
                           has been sent.
 - `POST /temperature-unit` — local mode, body `{ "unit": "C" }` or `"F"`:
                           the oven's display unit.
+- `POST /descale`       — local mode, idle with no cook scheduled: `CMD_APO_START_DESCALE`.
+                          The oven only opens its descale screen ("place a
+                          tray on the bottom"); the program runs once Start
+                          is pressed on the oven, and `/status` then has
+                          `mode: "descale"`.
 
-                          All nine answer `204` once sent (the ack is
+                          All ten answer `204` once sent (the ack is
                           tracked, not awaited), `409` if the oven's state
-                          doesn't allow it (not cooking, no next stage) and
+                          doesn't allow it (not cooking, no next stage,
+                          descale while cooking or with a cook scheduled) and
                           `501` in cloud mode. During a preheat, `/timer`,
                           `/temperature`, `/elements`, `/steam` and `/mode`
                           go out as
@@ -795,6 +801,7 @@ deserialization.
     `356f`, since the CLI otherwise shows °F
   - `lamp on|off` — `POST /lamp`
   - `temperature-unit c|f` — `POST /temperature-unit`
+  - `descale` — `POST /descale`
 
 **Server address:** `--server <addr>` flag (default `http://localhost:8080`),
 also `ANOVA_SERVER` env var. A bare `host:port` without `http://` is accepted
