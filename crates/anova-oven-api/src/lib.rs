@@ -54,7 +54,9 @@ pub struct OvenStatus {
     /// Steam target percentage (0–100), if a cook is active.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steam_target_pct: Option<f32>,
-    /// Steam generator mode: `"idle"` or `"running"`.
+    /// Steam generator mode: `"idle"`, `"steam-percentage"` or
+    /// `"relative-humidity"` (the latter two while steaming, by percentage or
+    /// to a humidity on the wet bulb).
     pub steam_generator_mode: String,
     /// Boiler temperature in Celsius.
     pub boiler_celsius: f32,
@@ -649,7 +651,7 @@ mod tests {
             timer_mode: "running".into(),
             steam_pct: 50.0,
             steam_target_pct: Some(30.0),
-            steam_generator_mode: "running".into(),
+            steam_generator_mode: "steam-percentage".into(),
             boiler_celsius: 90.0,
             boiler_watts: 240.0,
             boiler_descale_required: false,

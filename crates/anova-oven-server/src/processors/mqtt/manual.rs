@@ -28,7 +28,7 @@ pub const ELEMENTS: [&str; 6] = [
     "Top + bottom",
 ];
 /// `(top, rear, bottom)` for each of `ELEMENTS`.
-const ELEMENTS_ON: [(bool, bool, bool); 6] = [
+pub const ELEMENTS_ON: [(bool, bool, bool); 6] = [
     (false, true, false),
     (true, false, false),
     (false, false, true),
