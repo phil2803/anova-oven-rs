@@ -12,10 +12,13 @@
 //! Changing one orphans the user's entity, which is why a snapshot test
 //! (`testdata/mqtt-discovery.json`) pins the whole set.
 
+use std::ops::RangeInclusive;
+
 use serde_json::{json, Value};
 
 use super::manual;
 use super::milestones::EVENT_TYPES;
+use crate::protocol::stages::TEMPERATURE_RANGE_C;
 
 /// The topics under the server's prefix and Home Assistant's.
 #[derive(Clone, Debug)]
@@ -293,6 +296,11 @@ fn temperature_number(
     v
 }
 
+/// A °C setpoint range as the whole degrees a number entity takes.
+fn whole(range: RangeInclusive<f32>) -> (u32, u32) {
+    (*range.start() as u32, *range.end() as u32)
+}
+
 /// A °C sensor, shown to the degree whatever Home Assistant converts it to.
 fn celsius() -> Value {
     json!({
@@ -553,7 +561,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
                 topics.manual(),
                 "temperature_c",
                 topics.command("manual/temperature"),
-                (25, if manual_wet { manual::WET_MAX_C } else { 250 }),
+                whole(manual::temperature_range_c(manual_wet)),
                 unit,
             ),
         ),
@@ -788,7 +796,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
                 topics.state(),
                 "target_temperature_c",
                 topics.command("temperature"),
-                (25, 250),
+                whole(TEMPERATURE_RANGE_C),
                 unit,
             ),
         ),

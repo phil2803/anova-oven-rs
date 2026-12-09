@@ -355,8 +355,9 @@ impl Processor {
     }
 
     /// Re-announce the manual temperature number if the manual cook switched
-    /// between dry and wet bulb, so its range follows. After the manual
-    /// state, so Home Assistant never reads a setpoint the new range refuses.
+    /// between dry and wet bulb, so its range follows. Call it after
+    /// `publish_manual`: the clamped setpoint must be out first, or Home
+    /// Assistant reads the old one and the new range refuses it.
     async fn publish_manual_temperature_range(&mut self) {
         let wet = self.manual.is_wet();
         if wet != self.discovered_manual_wet {
@@ -1084,6 +1085,33 @@ mod tests {
 
     fn pending(p: &Processor) -> Option<&str> {
         p.pending_started_by.as_ref().map(|(user, _)| user.as_str())
+    }
+
+    /// Switching the manual mode re-announces the temperature's range, and
+    /// picking sous vide brings the setpoint into it.
+    #[tokio::test]
+    async fn the_manual_temperature_range_follows_the_mode() {
+        let (mut p, sources) = processor_with(|| Ok(()));
+        p.publish_discovery().await;
+        assert!(!p.discovered_manual_wet);
+
+        p.on_command(
+            "anova/oven/cmd/manual/mode",
+            b"Sous vide (wet bulb)",
+            &sources,
+        )
+        .await;
+        assert!(p.discovered_manual_wet);
+        assert_eq!(p.manual.state("C")["temperature_c"], 100.0);
+
+        // A refused mode changes nothing.
+        p.on_command("anova/oven/cmd/manual/mode", b"Grill", &sources)
+            .await;
+        assert!(p.discovered_manual_wet);
+
+        p.on_command("anova/oven/cmd/manual/mode", b"Oven (dry bulb)", &sources)
+            .await;
+        assert!(!p.discovered_manual_wet);
     }
 
     #[tokio::test]

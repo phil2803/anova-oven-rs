@@ -6,10 +6,13 @@
 //! The draft lives here, like the selected recipe, so every dashboard sees
 //! the same one. It's in memory, so a server restart resets it.
 
+use std::ops::RangeInclusive;
+
 use anova_oven_api::{Recipe, Stage};
 
 use super::recipes;
 use crate::processors::local_store::{normalize, RecipeError};
+use crate::protocol::stages::bulb_range_c;
 
 pub const TITLE: &str = "Manual cook";
 
@@ -54,8 +57,6 @@ pub const AT_END: [&str; 2] = ["Keep holding", "Turn the oven off"];
 
 /// `MODES`' sous vide (wet bulb).
 const WET: usize = 1;
-/// The wet bulb's top setpoint, °C.
-pub const WET_MAX_C: u32 = 100;
 
 const NO_PREHEAT: usize = 0;
 const PREHEAT_WAIT: usize = 1;
@@ -96,6 +97,12 @@ impl Default for Draft {
     }
 }
 
+/// The manual temperature's range, °C: the wet bulb's while the draft is
+/// sous vide, else the oven's.
+pub fn temperature_range_c(wet: bool) -> RangeInclusive<f32> {
+    bulb_range_c(if wet { "wet" } else { "dry" })
+}
+
 impl Draft {
     /// Set one field from its command (`manual/<field>`) and payload.
     pub fn set(&mut self, field: &str, payload: &str) -> Result<(), String> {
@@ -111,16 +118,19 @@ impl Draft {
         };
         match field {
             "temperature" => {
-                let hi = if self.is_wet() { WET_MAX_C } else { 250 };
-                self.temperature_c = number(25.0, f64::from(hi), "temperature")? as f32;
+                let range = temperature_range_c(self.is_wet());
+                self.temperature_c = number(
+                    f64::from(*range.start()),
+                    f64::from(*range.end()),
+                    "temperature",
+                )? as f32;
             }
             "mode" => {
                 self.mode = choice(&MODES)?;
                 // An oven setpoint carried over into sous vide would only
                 // fail at Start, so bring it into the wet bulb's range.
-                if self.is_wet() {
-                    self.temperature_c = self.temperature_c.min(WET_MAX_C as f32);
-                }
+                let range = temperature_range_c(self.is_wet());
+                self.temperature_c = self.temperature_c.min(*range.end());
             }
             "steam" => self.steam_pct = number(0.0, 100.0, "steam")? as f32,
             "elements" => self.elements = choice(&ELEMENTS)?,
@@ -134,8 +144,8 @@ impl Draft {
         Ok(())
     }
 
-    /// Whether the draft is sous vide (wet bulb), whose setpoint tops out at
-    /// [`WET_MAX_C`].
+    /// Whether the draft is sous vide (wet bulb), whose setpoint tops out
+    /// lower: see [`temperature_range_c`].
     pub fn is_wet(&self) -> bool {
         self.mode == WET
     }
