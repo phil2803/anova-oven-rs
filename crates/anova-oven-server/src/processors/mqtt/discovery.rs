@@ -84,7 +84,8 @@ enum Needs {
     Server,
     /// The server and the oven.
     Oven,
-    /// The server and an idle oven (not cooking or descaling).
+    /// The server and an idle oven (not cooking or descaling) with no cook
+    /// scheduled.
     OvenIdle,
     /// The server, the oven, and a step waiting for the user.
     WaitingStage,
@@ -142,7 +143,9 @@ fn config(topics: &Topics, e: &Entity) -> Value {
     let on_state = match e.needs {
         Needs::Server => None,
         Needs::Oven | Needs::WaitingStage => Some("value_json.connected"),
-        Needs::OvenIdle => Some("value_json.connected and value_json.mode == 'idle'"),
+        Needs::OvenIdle => Some(
+            "value_json.connected and value_json.mode == 'idle' and not value_json.scheduled_start",
+        ),
         Needs::Scheduled => Some("value_json.scheduled_start"),
         Needs::OvenScheduled => Some("value_json.connected and value_json.scheduled_start"),
     };

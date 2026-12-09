@@ -249,7 +249,7 @@
       },
       {
         "topic": "anova/oven/state",
-        "value_template": "{{ 'online' if value_json.connected and value_json.mode == 'idle' else 'offline' }}"
+        "value_template": "{{ 'online' if value_json.connected and value_json.mode == 'idle' and not value_json.scheduled_start else 'offline' }}"
       }
     ],
     "availability_mode": "all",
