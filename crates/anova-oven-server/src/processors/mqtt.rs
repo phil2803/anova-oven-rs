@@ -264,6 +264,9 @@ struct Processor {
     unit: Option<String>,
     /// The unit the discovery configs went out in.
     discovered_unit: Option<String>,
+    /// Whether the manual temperature number went out with the wet bulb's
+    /// range (sous vide).
+    discovered_manual_wet: bool,
     /// `None` until the first snapshot, which is the baseline: a restart
     /// mid-cook announces nothing.
     last_snapshot: Option<Snapshot>,
@@ -300,6 +303,7 @@ impl Processor {
             last_state: None,
             unit: None,
             discovered_unit: None,
+            discovered_manual_wet: false,
             last_snapshot: None,
             next_stage_ready: None,
             pending_started_by: None,
@@ -340,11 +344,27 @@ impl Processor {
 
     async fn publish_discovery(&mut self) {
         let unit = self.unit();
-        for (topic, payload) in discovery::configs(&self.topics, self.local, &self.titles(), &unit)
+        let wet = self.manual.is_wet();
+        for (topic, payload) in
+            discovery::configs(&self.topics, self.local, &self.titles(), &unit, wet)
         {
             self.publish(topic, true, payload).await;
         }
         self.discovered_unit = Some(unit);
+        self.discovered_manual_wet = wet;
+    }
+
+    /// Re-announce the manual temperature number if the manual cook switched
+    /// between dry and wet bulb, so its range follows. After the manual
+    /// state, so Home Assistant never reads a setpoint the new range refuses.
+    async fn publish_manual_temperature_range(&mut self) {
+        let wet = self.manual.is_wet();
+        if wet != self.discovered_manual_wet {
+            let (topic, payload) =
+                discovery::manual_temperature_config(&self.topics, &self.unit(), wet);
+            self.publish(topic, true, payload).await;
+            self.discovered_manual_wet = wet;
+        }
     }
 
     fn titles(&self) -> Vec<String> {
@@ -628,6 +648,7 @@ impl Processor {
                     self.command_failed(field, &e).await;
                 }
                 self.publish_manual().await;
+                self.publish_manual_temperature_range().await;
                 return;
             }
             "start_later/in_minutes" | "start_later/at_time" => {
