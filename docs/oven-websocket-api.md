@@ -291,6 +291,13 @@ Replace the full list of stages for the current cook.
 }
 ```
 
+During a preheat, the oven acks this but doesn't apply it to the preheat it's
+running: the new values only take effect when the next stage starts (tested on
+an APO v1, firmware 2.1.16). The `CMD_APO_SET_*` commands (temperature bulbs,
+heating elements, steam generators) do change a running preheat. The server
+sends those first, then this command so that the change still holds when the
+preheat ends.
+
 ### CMD_APO_UPDATE_COOK_STAGE
 
 Modify a single existing stage (matched by `id`).
