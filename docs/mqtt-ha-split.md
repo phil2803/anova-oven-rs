@@ -28,6 +28,7 @@ Usable by any MQTT client:
 | `cmd/stop`, `cmd/next_stage`, `cmd/lamp`, `cmd/temperature`, `cmd/timer` | The controls (the last four local mode only) |
 | `cmd/elements`, `cmd/steam`, `cmd/mode` | The running cook's heating elements (`Top + rear` and the other manual-cook names), steam (`0`–`100`) and bulb mode (`wet` or `dry`, optionally with a setpoint: `wet 65`); local mode only |
 | `cmd/at_end` | `Turn the oven off` or `Keep holding`: what the running cook does when its last stage ends (local mode) |
+| `cmd/descale` | `START`: open the oven's descale program (local mode, idle with no cook scheduled); it runs once Start is pressed on the oven |
 | `cmd/start_in`, `cmd/start_at` | `{"recipe_id", "minutes"}` / `{"recipe_id", "at", "time_zone"}`: start later (local mode) |
 | `cmd/start_scheduled_now`, `cmd/cancel_scheduled_start` | The cook set to start later (local mode) |
 

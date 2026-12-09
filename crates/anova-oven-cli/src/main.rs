@@ -80,6 +80,9 @@ enum Command {
     Lamp { state: OnOff },
     /// Set the oven's display unit (local mode)
     TemperatureUnit { unit: Unit },
+    /// Open the oven's descale program; press Start on the oven to run it
+    /// (local mode, idle only)
+    Descale,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -218,6 +221,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::NextStage => {
             post(&client, &server, "/api/next-stage", None).await?;
             println!("Next stage command sent.");
+        }
+
+        Command::Descale => {
+            post(&client, &server, "/api/descale", None).await?;
+            println!(
+                "Descale opened: put a deep tray on the bottom, then press Start on the oven."
+            );
         }
 
         Command::Timer { duration } => {

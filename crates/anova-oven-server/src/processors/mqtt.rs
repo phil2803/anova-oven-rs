@@ -807,6 +807,11 @@ fn broker_address(url: &str) -> Result<(String, u16), String> {
 fn control_request(name: &str, payload: &str) -> Result<ControlRequest, String> {
     match name {
         "next_stage" => Ok(ControlRequest::NextStage),
+        // `START` only, so a stray message can't start one.
+        "descale" => match payload.to_ascii_uppercase().as_str() {
+            "START" => Ok(ControlRequest::Descale),
+            _ => Err(format!("descale wants START, not `{payload}`")),
+        },
         "lamp" => match payload.to_ascii_uppercase().as_str() {
             "ON" => Ok(ControlRequest::Lamp { on: true }),
             "OFF" => Ok(ControlRequest::Lamp { on: false }),
@@ -1223,6 +1228,11 @@ mod tests {
             Ok(ControlRequest::AtEnd { off: true })
         );
         assert!(control_request("at_end", "later").is_err());
+        assert_eq!(
+            control_request("descale", "start"),
+            Ok(ControlRequest::Descale)
+        );
+        assert!(control_request("descale", "PRESS").is_err());
     }
 
     #[test]

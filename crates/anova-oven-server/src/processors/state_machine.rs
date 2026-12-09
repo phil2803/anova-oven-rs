@@ -62,10 +62,19 @@ pub struct SmState {
     pub at_end_choice: Option<(String, bool)>,
     /// Local mode: the cook set to start later.
     pub scheduled: Option<Scheduled>,
+    /// Local mode: a descale sent, by request ID, that the oven hasn't yet
+    /// reported or acked. Until then the oven still says it's idle, so this
+    /// keeps a start, a scheduled cook or a second descale from following it.
+    pub descale_sent: Option<(String, Instant)>,
     /// The recipes have been read at least once, so a scheduled recipe
     /// missing from them is really gone.
     pub recipes_loaded: bool,
 }
+
+/// How long a sent descale counts as on its way without the oven reporting
+/// or acking it: long enough for any ack, short enough that a lost one
+/// doesn't block starts for long.
+const DESCALE_SENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a preheat must stay within [`SmState::preheat_tolerance_c`] of
 /// its setpoint before the server treats it as reached: a couple of reports
@@ -137,6 +146,15 @@ pub struct PendingStop {
 }
 
 impl SmState {
+    /// The oven is descaling, or a descale has just been sent to it.
+    fn descaling(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.is_descaling())
+            || self
+                .descale_sent
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() < DESCALE_SENT_TIMEOUT)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -297,7 +315,14 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
             let (result, effects) = match control(state, &request) {
                 Ok(control) => {
                     info!(target: "sm", request = ?request, "sending control");
-                    (Ok(()), vec![send_control(state, request.name(), control)])
+                    let descale = matches!(control, OvenControl::StartDescale);
+                    let effect = send_control(state, request.name(), control);
+                    if let (true, SmEffect::Ws(WsCommand::Control { request_id, .. })) =
+                        (descale, &effect)
+                    {
+                        state.descale_sent = Some((request_id.clone(), Instant::now()));
+                    }
+                    (Ok(()), vec![effect])
                 }
                 Err(e) => (Err(e), Vec::new()),
             };
@@ -414,7 +439,7 @@ fn start(
     from: StartedFrom,
 ) -> (Result<(), SmError>, Vec<SmEffect>) {
     // A start ends the oven's descale program, as a stop would.
-    if state.status.as_ref().is_some_and(|s| s.is_descaling()) {
+    if state.descaling() {
         return (
             Err(SmError::Conflict(
                 "the oven is descaling; start the cook once it's done".into(),
@@ -504,6 +529,15 @@ fn schedule_start(
             Vec::new(),
         );
     }
+    // The descale screen can't be left remotely, so the start would fail.
+    if state.descaling() {
+        return (
+            Err(SmError::Conflict(
+                "the oven is descaling; schedule the cook once it's done".into(),
+            )),
+            Vec::new(),
+        );
+    }
     if let ScheduledCook::Recipe { recipe_id } = &cook {
         if !state.recipes.iter().any(|r| &r.id == recipe_id) {
             return (Err(SmError::RecipeNotFound(recipe_id.clone())), Vec::new());
@@ -587,7 +621,7 @@ fn start_scheduled(state: &mut SmState) -> Result<Vec<SmEffect>, Blocked> {
         )));
     }
     // Not a cook, but a start would end it.
-    if status.is_descaling() {
+    if state.descaling() {
         return Err(Blocked::Fail(SmError::Conflict(
             "the oven was descaling".into(),
         )));
@@ -635,6 +669,26 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
         ControlRequest::Lamp { on } => return Ok(OvenControl::SetLamp { on: *on }),
         ControlRequest::TemperatureUnit { unit } => {
             return Ok(OvenControl::SetTemperatureUnit { unit: unit.clone() })
+        }
+        // Only from idle: the oven would drop a running cook for it. That
+        // includes a cook just sent (`StartPending`) that the oven hasn't
+        // reported yet, and a scheduled one: the descale screen can't be
+        // left remotely, so the scheduled start would fail.
+        ControlRequest::Descale => {
+            let status = state.status.as_ref().ok_or(SmError::Disconnected)?;
+            return if state.descaling() {
+                Err(SmError::Conflict("the oven is already descaling".into()))
+            } else if status.is_cooking() || state.lifecycle != Lifecycle::Idle {
+                Err(SmError::Conflict(
+                    "stop the cook before starting a descale".into(),
+                ))
+            } else if state.scheduled.is_some() {
+                Err(SmError::Conflict(
+                    "cancel the scheduled cook before starting a descale".into(),
+                ))
+            } else {
+                Ok(OvenControl::StartDescale)
+            };
         }
         _ => {}
     }
@@ -783,7 +837,9 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<OvenControl, SmE
         ControlRequest::AtEnd { .. } => {
             unreachable!("handled by set_turn_off_at_end")
         }
-        ControlRequest::Lamp { .. } | ControlRequest::TemperatureUnit { .. } => {
+        ControlRequest::Lamp { .. }
+        | ControlRequest::TemperatureUnit { .. }
+        | ControlRequest::Descale => {
             unreachable!("handled above")
         }
     }
@@ -990,6 +1046,7 @@ fn reduce_ws_event(state: &mut SmState, event: WsEvent) -> Vec<SmEffect> {
         }
         WsEvent::Disconnected => {
             state.connectivity = Connectivity::Disconnected;
+            state.descale_sent = None;
             Vec::new()
         }
         WsEvent::CookerDiscovered { cooker_id } => {
@@ -1124,6 +1181,10 @@ fn apply_apo_state(state: &mut SmState, status: OvenStatus) -> Vec<SmEffect> {
         state.current_cook = None;
     }
 
+    // Once the oven reports the descale, its status guards it.
+    if status.is_descaling() {
+        state.descale_sent = None;
+    }
     state.status = Some(status);
     effects.extend(turn_off_when_done(state));
     effects.push(SmEffect::PublishReadModel);
@@ -1253,6 +1314,15 @@ fn apply_command_ack(state: &mut SmState, request_id: &str, status: &str) -> Vec
             state.set_lifecycle(Lifecycle::Cooking, TransitionOrigin::TimeoutRecovery);
             return vec![command_failed("stop", status)];
         }
+    }
+
+    // Acked or refused, the oven's state now shows what it did.
+    if state
+        .descale_sent
+        .as_ref()
+        .is_some_and(|(id, _)| id == request_id)
+    {
+        state.descale_sent = None;
     }
 
     let controls = &mut state.pending.controls;
@@ -2061,6 +2131,52 @@ mod tests {
     }
 
     #[test]
+    fn descale_starts_only_from_idle() {
+        let mut state = local_state();
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Disconnected)
+        ));
+        let _ = apply_apo_state(&mut state, oven_status("idle", 0));
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Ok(OvenControl::StartDescale)
+        ));
+        // A start sent but not yet reported: the oven still says idle.
+        let mut starting = state.clone();
+        starting.lifecycle = Lifecycle::StartPending;
+        assert!(matches!(
+            control(&starting, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("stop the cook")
+        ));
+        let _ = apply_apo_state(&mut state, oven_status("descale", 0));
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("already")
+        ));
+        let cooking = cooking_on(&["cook"], 0);
+        assert!(matches!(
+            control(&cooking, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("stop the cook")
+        ));
+        let mut cloud = cooking_on(&["cook"], 0);
+        cloud.local = false;
+        assert!(matches!(
+            control(&cloud, &ControlRequest::Descale),
+            Err(SmError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn descale_waits_for_a_scheduled_cook() {
+        let state = scheduled_state();
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("scheduled")
+        ));
+    }
+
+    #[test]
     fn cook_stage_edits_use_set_commands() {
         let state = cooking_on(&["preheat", "cook"], 1);
         assert!(matches!(
@@ -2859,6 +2975,83 @@ mod tests {
         let failed = failure(&effects).expect("a command_failed");
         assert!(failed.reason.contains("descaling"), "{}", failed.reason);
         assert!(state.scheduled.is_none());
+    }
+
+    #[test]
+    fn no_cook_is_scheduled_during_a_descale() {
+        let mut state = local_state();
+        let _ = apply_apo_state(&mut state, oven_status("descale", 0));
+        state.recipes = vec![recipe(vec![stage(Some("s1"), "cook", false, Some(600))])];
+        let cook = ScheduledCook::Recipe {
+            recipe_id: "r".into(),
+        };
+        let (result, effects) = schedule_start(&mut state, ts(AT), cook, false);
+        assert!(matches!(result, Err(SmError::Conflict(ref e)) if e.contains("descaling")));
+        assert!(effects.is_empty());
+        assert!(state.scheduled.is_none());
+    }
+
+    /// Send a descale to an idle oven, returning its request ID.
+    fn send_descale(state: &mut SmState) -> String {
+        let outcome = reduce_command(
+            state,
+            StateMachineCommand::Control {
+                request: ControlRequest::Descale,
+                reply: oneshot::channel().0,
+            },
+        );
+        let effects = outcome.deliver();
+        let Some(WsCommand::Control { request_id, .. }) = effect_ws(&effects) else {
+            panic!("expected a control");
+        };
+        request_id.clone()
+    }
+
+    #[test]
+    fn a_sent_descale_holds_off_starts_until_the_oven_answers() {
+        let mut state = local_state();
+        let _ = apply_apo_state(&mut state, oven_status("idle", 0));
+        state.recipes = vec![recipe(vec![stage(Some("s1"), "cook", false, Some(600))])];
+        let request_id = send_descale(&mut state);
+
+        // The oven still says it's idle.
+        assert!(matches!(
+            control(&state, &ControlRequest::Descale),
+            Err(SmError::Conflict(m)) if m.contains("already")
+        ));
+        let mut starting = state.clone();
+        let (result, effects) = start_cook(&mut starting, "r");
+        assert!(matches!(result, Err(SmError::Conflict(ref e)) if e.contains("descaling")));
+        assert!(effects.is_empty());
+        let cook = ScheduledCook::Recipe {
+            recipe_id: "r".into(),
+        };
+        let (result, _) = schedule_start(&mut starting, ts(AT), cook, false);
+        assert!(matches!(result, Err(SmError::Conflict(_))));
+
+        // A report of the descale hands the guard to the oven's status.
+        let mut reported = state.clone();
+        let _ = apply_apo_state(&mut reported, oven_status("descale", 0));
+        assert!(reported.descale_sent.is_none());
+        assert!(reported.descaling());
+
+        // A refused descale, or a lost connection, leaves the oven free.
+        let mut refused = state.clone();
+        let _ = apply_command_ack(&mut refused, &request_id, "error");
+        assert!(!refused.descaling());
+        let mut dropped = state.clone();
+        let _ = reduce_event(&mut dropped, StateMachineEvent::Ws(WsEvent::Disconnected));
+        assert!(!dropped.descaling());
+    }
+
+    #[test]
+    fn a_sent_descale_lapses_without_an_answer() {
+        let mut state = local_state();
+        let _ = apply_apo_state(&mut state, oven_status("idle", 0));
+        let request_id = send_descale(&mut state);
+        assert!(state.descaling());
+        state.descale_sent = Some((request_id, Instant::now() - DESCALE_SENT_TIMEOUT));
+        assert!(!state.descaling());
     }
 
     #[test]

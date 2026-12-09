@@ -104,7 +104,12 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
 - **Text:** start at time (`HH:MM`).
 - **Buttons:** start (the selected recipe), start manual cook, start in,
   start at, start scheduled cook now, cancel scheduled start, stop, next
-  step.
+  step, and descale (a config button, so it stays off default dashboards).
+  Descale only **opens** the oven's descale program, and only with the oven
+  idle and no cook scheduled. The program pumps about 4 L of water into the
+  cavity, so put a tray on the bottom first, then press Start on the oven.
+  The descale screen can't be left remotely: once it's open, someone has to
+  go to the oven.
 - **Light:** lamp.
 - **Event:** cook, carrying the milestones.
 

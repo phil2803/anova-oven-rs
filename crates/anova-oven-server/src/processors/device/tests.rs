@@ -438,6 +438,10 @@ async fn controls_go_out_in_the_device_format_and_are_acked() {
             OvenControl::SetTemperatureUnit { unit: "C".into() },
             serde_json::json!({ "id": "c5", "type": "CMD_APO_SET_TEMPERATURE_UNIT", "payload": { "temperatureUnit": "C" } }),
         ),
+        (
+            OvenControl::StartDescale,
+            serde_json::json!({ "id": "c6", "type": "CMD_APO_START_DESCALE" }),
+        ),
     ];
     for (control, expected) in cases {
         let id = expected["id"].as_str().unwrap().to_string();

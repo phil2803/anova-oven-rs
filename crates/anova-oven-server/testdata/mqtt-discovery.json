@@ -242,6 +242,38 @@
     },
     "unique_id": "anova_oven_cancel_scheduled_start"
   },
+  "homeassistant/button/anova_oven/descale/config": {
+    "availability": [
+      {
+        "topic": "anova/oven/availability"
+      },
+      {
+        "topic": "anova/oven/state",
+        "value_template": "{{ 'online' if value_json.connected and value_json.mode == 'idle' and not value_json.scheduled_start else 'offline' }}"
+      }
+    ],
+    "availability_mode": "all",
+    "command_topic": "anova/oven/cmd/descale",
+    "default_entity_id": "button.anova_oven_descale",
+    "device": {
+      "identifiers": [
+        "anova_oven"
+      ],
+      "manufacturer": "Anova",
+      "model": "Precision Oven",
+      "name": "Anova Oven"
+    },
+    "entity_category": "config",
+    "has_entity_name": true,
+    "icon": "mdi:water-sync",
+    "name": "Descale",
+    "origin": {
+      "name": "anova-oven-server",
+      "sw_version": "x"
+    },
+    "payload_press": "START",
+    "unique_id": "anova_oven_descale"
+  },
   "homeassistant/button/anova_oven/next_stage/config": {
     "availability": [
       {
