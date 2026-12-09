@@ -88,8 +88,9 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
   steam, timer remaining, current recipe, step, step description, **step
   ends at** (a timestamp, so the phone counts down without a state update
   every second), firmware, selected recipe, manual cook, scheduled recipe,
-  scheduled start, heating elements (those heating at the moment, e.g.
-  `Top + Rear`, or `Off`; they cycle), fan speed and steam mode (`idle`,
+  scheduled start, heating elements (those heating at the moment, named as
+  the heating-element selects name them, e.g. `Top + rear`, or `Off`; they
+  cycle), fan speed and steam mode (`idle`,
   `steam-percentage` or `relative-humidity`).
 - **Binary sensors:** connected, cooking, door, water tank empty, next step
   ready, descale required, problem (the oven's fault flags, listed in its

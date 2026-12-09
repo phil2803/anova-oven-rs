@@ -336,6 +336,30 @@ fn diagnostic_off(fields: Value) -> Value {
     fields
 }
 
+/// The Heating elements sensor's template: the elements heating at the
+/// moment, named as the heating-element selects name them
+/// ([`manual::ELEMENTS`]), so an automation can compare the two. `Off` when
+/// none is; the oven never runs all three, but they'd read as
+/// `Top + rear + bottom`.
+fn heating_elements_template() -> String {
+    let key = |(top, rear, bottom): (bool, bool, bool)| {
+        format!("{}{}{}", u8::from(top), u8::from(rear), u8::from(bottom))
+    };
+    let names: Vec<String> = manual::ELEMENTS
+        .iter()
+        .zip(manual::ELEMENTS_ON)
+        .map(|(name, on)| format!("'{}': '{name}'", key(on)))
+        .collect();
+    let on = |element: &str| format!("('1' if value_json.heating_element_{element}_on else '0')");
+    format!(
+        "{{% set k = {} ~ {} ~ {} %}}{{{{ {{'000': 'Off', {}}}.get(k, 'Top + rear + bottom') }}}}",
+        on("top"),
+        on("rear"),
+        on("bottom"),
+        names.join(", "),
+    )
+}
+
 fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -> Vec<Entity> {
     let entity = |component, object, name, needs, fields| Entity {
         component,
@@ -555,7 +579,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
             json!({
                 "state_topic": topics.state(),
                 // The elements heating at the moment; they cycle.
-                "value_template": "{{ [('Top' if value_json.heating_element_top_on else ''), ('Rear' if value_json.heating_element_rear_on else ''), ('Bottom' if value_json.heating_element_bottom_on else '')] | select | join(' + ') or 'Off' }}",
+                "value_template": heating_elements_template(),
                 "icon": "mdi:heating-coil",
             }),
         ),
@@ -585,7 +609,11 @@ fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -
             reading(
                 topics,
                 "steam_generator_mode",
-                json!({ "icon": "mdi:kettle-steam" }),
+                json!({
+                    "device_class": "enum",
+                    "options": ["idle", "steam-percentage", "relative-humidity"],
+                    "icon": "mdi:kettle-steam",
+                }),
             ),
         ),
         // The oven's internals, for diagnosing it.

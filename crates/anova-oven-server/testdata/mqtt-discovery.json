@@ -1483,7 +1483,7 @@
     },
     "state_topic": "anova/oven/state",
     "unique_id": "anova_oven_heating_elements",
-    "value_template": "{{ [('Top' if value_json.heating_element_top_on else ''), ('Rear' if value_json.heating_element_rear_on else ''), ('Bottom' if value_json.heating_element_bottom_on else '')] | select | join(' + ') or 'Off' }}"
+    "value_template": "{% set k = ('1' if value_json.heating_element_top_on else '0') ~ ('1' if value_json.heating_element_rear_on else '0') ~ ('1' if value_json.heating_element_bottom_on else '0') %}{{ {'000': 'Off', '010': 'Rear', '100': 'Top', '001': 'Bottom', '110': 'Top + rear', '011': 'Bottom + rear', '101': 'Top + bottom'}.get(k, 'Top + rear + bottom') }}"
   },
   "homeassistant/sensor/anova_oven/manual_cook/config": {
     "availability": [
@@ -1802,9 +1802,15 @@
       "model": "Precision Oven",
       "name": "Anova Oven"
     },
+    "device_class": "enum",
     "has_entity_name": true,
     "icon": "mdi:kettle-steam",
     "name": "Steam mode",
+    "options": [
+      "idle",
+      "steam-percentage",
+      "relative-humidity"
+    ],
     "origin": {
       "name": "anova-oven-server",
       "sw_version": "x"

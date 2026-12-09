@@ -651,7 +651,7 @@ mod tests {
             timer_mode: "running".into(),
             steam_pct: 50.0,
             steam_target_pct: Some(30.0),
-            steam_generator_mode: "running".into(),
+            steam_generator_mode: "steam-percentage".into(),
             boiler_celsius: 90.0,
             boiler_watts: 240.0,
             boiler_descale_required: false,
