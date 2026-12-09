@@ -6,10 +6,13 @@
 //! The draft lives here, like the selected recipe, so every dashboard sees
 //! the same one. It's in memory, so a server restart resets it.
 
+use std::ops::RangeInclusive;
+
 use anova_oven_api::{Recipe, Stage};
 
 use super::recipes;
 use crate::processors::local_store::{normalize, RecipeError};
+use crate::protocol::stages::bulb_range_c;
 
 pub const TITLE: &str = "Manual cook";
 
@@ -52,6 +55,9 @@ pub const PREHEATS: [&str; 3] = [
 pub const ENDS: [&str; 3] = ["Timer", "Probe", "When I say"];
 pub const AT_END: [&str; 2] = ["Keep holding", "Turn the oven off"];
 
+/// `MODES`' sous vide (wet bulb).
+const WET: usize = 1;
+
 const NO_PREHEAT: usize = 0;
 const PREHEAT_WAIT: usize = 1;
 const ENDS_TIMER: usize = 0;
@@ -91,6 +97,12 @@ impl Default for Draft {
     }
 }
 
+/// The manual temperature's range, °C: the wet bulb's while the draft is
+/// sous vide, else the oven's.
+pub fn temperature_range_c(wet: bool) -> RangeInclusive<f32> {
+    bulb_range_c(if wet { "wet" } else { "dry" })
+}
+
 impl Draft {
     /// Set one field from its command (`manual/<field>`) and payload.
     pub fn set(&mut self, field: &str, payload: &str) -> Result<(), String> {
@@ -105,8 +117,21 @@ impl Draft {
                 .ok_or_else(|| format!("no option `{payload}`"))
         };
         match field {
-            "temperature" => self.temperature_c = number(25.0, 250.0, "temperature")? as f32,
-            "mode" => self.mode = choice(&MODES)?,
+            "temperature" => {
+                let range = temperature_range_c(self.is_wet());
+                self.temperature_c = number(
+                    f64::from(*range.start()),
+                    f64::from(*range.end()),
+                    "temperature",
+                )? as f32;
+            }
+            "mode" => {
+                self.mode = choice(&MODES)?;
+                // An oven setpoint carried over into sous vide would only
+                // fail at Start, so bring it into the wet bulb's range.
+                let range = temperature_range_c(self.is_wet());
+                self.temperature_c = self.temperature_c.min(*range.end());
+            }
             "steam" => self.steam_pct = number(0.0, 100.0, "steam")? as f32,
             "elements" => self.elements = choice(&ELEMENTS)?,
             "preheat" => self.preheat = choice(&PREHEATS)?,
@@ -117,6 +142,12 @@ impl Draft {
             other => return Err(format!("unknown manual cook field `{other}`")),
         }
         Ok(())
+    }
+
+    /// Whether the draft is sous vide (wet bulb), whose setpoint tops out
+    /// lower: see [`temperature_range_c`].
+    pub fn is_wet(&self) -> bool {
+        self.mode == WET
     }
 
     /// Whether the oven goes off at the end: only a step that ends on its
@@ -133,7 +164,7 @@ impl Draft {
             id: None,
             kind: "cook".into(),
             temperature_c: self.temperature_c,
-            temperature_bulbs_mode: Some(if self.mode == 1 { "wet" } else { "dry" }.into()),
+            temperature_bulbs_mode: Some(if self.is_wet() { "wet" } else { "dry" }.into()),
             duration_secs: timer.then_some(u64::from(self.timer_mins) * 60),
             timer_added: Some(timer),
             probe_added: Some(probe),
@@ -296,7 +327,29 @@ mod tests {
         );
         assert_eq!(s["problem"], serde_json::Value::Null);
 
+        // Picking sous vide brings the oven's 180 °C into the wet bulb's range.
         d.set("mode", "Sous vide (wet bulb)").unwrap();
+        assert_eq!(d.temperature_c, 100.0);
+        assert_eq!(d.state("C")["problem"], serde_json::Value::Null);
+        // Typing more than that is refused, like any other out-of-range value.
+        assert!(d.set("temperature", "135").is_err());
+        assert_eq!(d.temperature_c, 100.0);
+        d.set("temperature", "65").unwrap();
+        assert_eq!(d.temperature_c, 65.0);
+        // Back to dry keeps the setpoint; the full range is open again.
+        d.set("mode", "Oven (dry bulb)").unwrap();
+        assert_eq!(d.temperature_c, 65.0);
+        d.set("temperature", "135").unwrap();
+    }
+
+    #[test]
+    fn the_problem_still_catches_a_sous_vide_setpoint_out_of_range() {
+        // Set directly, not through `set`, which can't get here.
+        let d = Draft {
+            mode: WET,
+            temperature_c: 180.0,
+            ..Draft::default()
+        };
         assert_eq!(
             d.state("C")["problem"],
             "step 1: sous vide temperature must be within 25–100 °C"

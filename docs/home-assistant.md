@@ -100,7 +100,10 @@ by `crates/anova-oven-server/testdata/mqtt-discovery.json`.
   heating at the moment, not the stage's choice.
 - **Numbers:** set temperature, set timer and set steam (the running cook),
   the manual cook's temperature, steam, timer and probe target, and start in
-  minutes.
+  minutes. The manual temperature goes up to 250 °C, or 100 °C (212 °F)
+  while the manual mode is sous vide: the server re-announces its range
+  when the mode changes, and picking sous vide brings a higher setpoint
+  down to 100 °C.
 - **Text:** start at time (`HH:MM`).
 - **Buttons:** start (the selected recipe), start manual cook, start in,
   start at, start scheduled cook now, cancel scheduled start, stop, next

@@ -12,10 +12,13 @@
 //! Changing one orphans the user's entity, which is why a snapshot test
 //! (`testdata/mqtt-discovery.json`) pins the whole set.
 
+use std::ops::RangeInclusive;
+
 use serde_json::{json, Value};
 
 use super::manual;
 use super::milestones::EVENT_TYPES;
+use crate::protocol::stages::TEMPERATURE_RANGE_C;
 
 /// The topics under the server's prefix and Home Assistant's.
 #[derive(Clone, Debug)]
@@ -107,14 +110,16 @@ struct Entity {
 
 /// `(topic, payload)` for every discovery config. `options` are the recipe
 /// select's options; `unit` is the oven's display unit (`C` or `F`), which
-/// the temperature numbers take.
+/// the temperature numbers take. `manual_wet` is whether the manual cook is
+/// sous vide (wet bulb), whose temperature box then stops at 100 °C.
 pub fn configs(
     topics: &Topics,
     local: bool,
     options: &[String],
     unit: &str,
+    manual_wet: bool,
 ) -> Vec<(String, String)> {
-    entities(topics, options, unit)
+    entities(topics, options, unit, manual_wet)
         .into_iter()
         .map(|e| {
             let topic = topics.config(e.component, e.object);
@@ -131,10 +136,19 @@ pub fn configs(
 /// The recipe select's config alone, republished when the recipes change.
 /// It doesn't depend on the unit.
 pub fn select_config(topics: &Topics, options: &[String]) -> (String, String) {
-    configs(topics, true, options, "C")
+    configs(topics, true, options, "C", false)
         .into_iter()
         .find(|(topic, _)| topic == &topics.config("select", "recipe"))
         .expect("the recipe select is always present")
+}
+
+/// The manual temperature number's config alone, republished when the
+/// manual cook switches between dry and wet bulb, so its range follows.
+pub fn manual_temperature_config(topics: &Topics, unit: &str, wet: bool) -> (String, String) {
+    configs(topics, true, &[], unit, wet)
+        .into_iter()
+        .find(|(topic, _)| topic == &topics.config("number", "manual_temperature"))
+        .expect("the manual temperature number is always present")
 }
 
 fn config(topics: &Topics, e: &Entity) -> Value {
@@ -282,6 +296,11 @@ fn temperature_number(
     v
 }
 
+/// A °C setpoint range as the whole degrees a number entity takes.
+fn whole(range: RangeInclusive<f32>) -> (u32, u32) {
+    (*range.start() as u32, *range.end() as u32)
+}
+
 /// A °C sensor, shown to the degree whatever Home Assistant converts it to.
 fn celsius() -> Value {
     json!({
@@ -292,7 +311,7 @@ fn celsius() -> Value {
     })
 }
 
-fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
+fn entities(topics: &Topics, options: &[String], unit: &str, manual_wet: bool) -> Vec<Entity> {
     let entity = |component, object, name, needs, fields| Entity {
         component,
         object,
@@ -542,7 +561,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 topics.manual(),
                 "temperature_c",
                 topics.command("manual/temperature"),
-                (25, 250),
+                whole(manual::temperature_range_c(manual_wet)),
                 unit,
             ),
         ),
@@ -777,7 +796,7 @@ fn entities(topics: &Topics, options: &[String], unit: &str) -> Vec<Entity> {
                 topics.state(),
                 "target_temperature_c",
                 topics.command("temperature"),
-                (25, 250),
+                whole(TEMPERATURE_RANGE_C),
                 unit,
             ),
         ),
@@ -890,7 +909,13 @@ mod tests {
     }
 
     fn render_in(local: bool, unit: &str) -> Value {
-        let configs = configs(&topics(), local, &["Bread".into(), "Toast".into()], unit);
+        let configs = configs(
+            &topics(),
+            local,
+            &["Bread".into(), "Toast".into()],
+            unit,
+            false,
+        );
         Value::Object(
             configs
                 .into_iter()
@@ -916,7 +941,7 @@ mod tests {
             device_id: "anova_outdoor_oven".into(),
             device_name: "Anova Outdoor Oven".into(),
         };
-        let configs = configs(&topics, true, &[], "C");
+        let configs = configs(&topics, true, &[], "C", false);
         assert!(!configs.is_empty());
         for (topic, payload) in configs {
             assert!(
@@ -1013,6 +1038,21 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), count);
+    }
+
+    /// While the manual cook is sous vide, its temperature box stops at the
+    /// wet bulb's 100 °C (212 °F), so Home Assistant refuses more itself.
+    #[test]
+    fn a_sous_vide_manual_cook_tops_out_at_100() {
+        for (unit, dry, wet) in [("C", 250.0, 100.0), ("F", 482.0, 212.0)] {
+            let max = |manual_wet| {
+                let (_, payload) = manual_temperature_config(&topics(), unit, manual_wet);
+                serde_json::from_str::<Value>(&payload).unwrap()["max"]
+                    .as_f64()
+                    .unwrap()
+            };
+            assert_eq!((max(false), max(true)), (dry, wet), "{unit}");
+        }
     }
 
     #[test]
