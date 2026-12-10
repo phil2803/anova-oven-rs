@@ -298,6 +298,14 @@ heating elements, steam generators) do change a running preheat. The server
 sends those first, then this command so that the change still holds when the
 preheat ends.
 
+The update does reach the stages after the preheat (a timer set this way is
+the one the next stage runs), with one exception: when the preheat ends, the
+next stage takes the setpoint the preheat was last given with
+`CMD_APO_SET_TEMPERATURE_BULBS`, not the one in the update. A preheat changed
+from 60 to 70 °C went on to a cook stage set to 80 °C at 70 °C. The server
+therefore puts the stage's own setpoint back with `CMD_APO_SET_TEMPERATURE_BULBS`
+when that stage starts.
+
 ### CMD_APO_UPDATE_COOK_STAGE
 
 Modify a single existing stage (matched by `id`).

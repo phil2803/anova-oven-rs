@@ -69,6 +69,23 @@ pub struct SmState {
     /// The recipes have been read at least once, so a scheduled recipe
     /// missing from them is really gone.
     pub recipes_loaded: bool,
+    /// Local mode: what the stage after a preheat is to run, once a
+    /// temperature has gone to the running preheat (see [`AfterPreheat`]).
+    pub after_preheat: Option<AfterPreheat>,
+}
+
+/// The bulb and setpoint the stage after a preheat is to run. When a
+/// preheat ends, the oven gives the next stage the setpoint the preheat was
+/// last set to with `SET_TEMPERATURE_BULBS`, overriding what an
+/// `UPDATE_COOK_STAGES` gave that stage (APO v1, firmware 2.1.16: a preheat
+/// changed from 60 to 70 °C went on to a cook stage of 80 °C at 70 °C). So
+/// the server puts the stage's own setpoint back when it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AfterPreheat {
+    pub cook_id: String,
+    pub stage_index: usize,
+    pub mode: String,
+    pub celsius: f32,
 }
 
 /// How long a sent descale counts as on its way without the oven reporting
@@ -317,6 +334,9 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
             let (result, effects) = match control(state, &request) {
                 Ok(controls) => {
                     info!(target: "sm", request = ?request, "sending control");
+                    if let Some(after) = after_preheat(state, &controls) {
+                        state.after_preheat = Some(after);
+                    }
                     // In order, each tracked under its own name so that a
                     // failure says which part failed.
                     let mut effects = Vec::with_capacity(controls.len());
@@ -963,6 +983,83 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<Controls, SmErro
     }
 }
 
+/// When `controls` set the running preheat's temperature: what the stage
+/// after it is to run, from the stage update sent with it.
+fn after_preheat(state: &SmState, controls: &Controls) -> Option<AfterPreheat> {
+    let sets_preheat = controls.iter().any(|(name, c)| {
+        name.ends_with("(preheat)") && matches!(c, OvenControl::SetTemperatureBulbs { .. })
+    });
+    if !sets_preheat {
+        return None;
+    }
+    let stages = controls.iter().find_map(|(_, c)| match c {
+        OvenControl::UpdateCookStages { stages } => Some(stages),
+        _ => None,
+    })?;
+    let stage_index = state.status.as_ref()?.active_stage_index? + 1;
+    let next = stages.get(stage_index)?;
+    Some(AfterPreheat {
+        cook_id: state.oven_cook.as_ref()?.cook_id.clone(),
+        stage_index,
+        mode: if stages::is_wet_bulb(next) {
+            "wet"
+        } else {
+            "dry"
+        }
+        .into(),
+        celsius: stages::stage_setpoint_c(next)?,
+    })
+}
+
+/// Once the stage after an edited preheat starts, put its own bulb and
+/// setpoint back if the oven carried the preheat's over (see
+/// [`AfterPreheat`]). Forgotten once that stage starts, or the cook ends or
+/// changes.
+fn restore_after_preheat(state: &mut SmState, status: &OvenStatus) -> Vec<SmEffect> {
+    let Some(after) = state.after_preheat.clone() else {
+        return Vec::new();
+    };
+    let same_cook = state
+        .oven_cook
+        .as_ref()
+        .is_some_and(|c| c.cook_id == after.cook_id);
+    match status.active_stage_index {
+        // Still in the preheat.
+        Some(i) if i < after.stage_index && same_cook && status.is_cooking() => return Vec::new(),
+        Some(i) if i == after.stage_index && same_cook && status.is_cooking() => {}
+        _ => {
+            state.after_preheat = None;
+            return Vec::new();
+        }
+    }
+    state.after_preheat = None;
+    let target = if status.temperature_bulbs_mode == "wet" {
+        status.wet_target_temperature_c
+    } else {
+        status.target_temperature_c
+    };
+    if status.temperature_bulbs_mode == after.mode
+        && target.is_some_and(|t| (t - after.celsius).abs() < 0.5)
+    {
+        return Vec::new();
+    }
+    info!(
+        target: "sm",
+        stage = after.stage_index,
+        mode = %after.mode,
+        celsius = after.celsius,
+        "putting back the setpoint the preheat carried over"
+    );
+    vec![send_control(
+        state,
+        "temperature (after preheat)",
+        OvenControl::SetTemperatureBulbs {
+            mode: after.mode,
+            celsius: after.celsius,
+        },
+    )]
+}
+
 /// Set the running cook's turn-off-at-end, kept on its last stage as a start
 /// sets it, and have the store journal it.
 fn set_turn_off_at_end(state: &mut SmState, off: bool) -> Result<SmEffect, SmError> {
@@ -1303,6 +1400,7 @@ fn apply_apo_state(state: &mut SmState, status: OvenStatus) -> Vec<SmEffect> {
     if status.is_descaling() {
         state.descale_sent = None;
     }
+    effects.extend(restore_after_preheat(state, &status));
     state.status = Some(status);
     effects.extend(turn_off_when_done(state));
     effects.push(SmEffect::PublishReadModel);
@@ -2690,6 +2788,105 @@ mod tests {
                 (OvenControl::UpdateCookStages { .. }, "temperature")
             ]
         ));
+    }
+
+    /// `state`'s oven, reporting `stage` as running at `celsius` dry.
+    fn report_stage(state: &mut SmState, stage: usize, celsius: f32) -> Vec<SmEffect> {
+        let mut status = state.status.clone().unwrap();
+        status.active_stage_index = Some(stage);
+        status.temperature_bulbs_mode = "dry".into();
+        status.target_temperature_c = Some(celsius);
+        apply_apo_state(state, status)
+    }
+
+    fn sent_in(effects: &[SmEffect]) -> Vec<&OvenControl> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                SmEffect::Ws(WsCommand::Control { control, .. }) => Some(control),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_preheat_temperature_is_not_carried_into_the_next_stage() {
+        // Preheat and cook stage both at 200 °C; the preheat changed to 180.
+        let mut state = cooking_on(&["preheat", "cook"], 0);
+        sent_controls(&mut state, ControlRequest::Temperature { celsius: 180.0 });
+        assert!(state.after_preheat.is_some());
+
+        // Still preheating: nothing yet.
+        assert!(sent_in(&report_stage(&mut state, 0, 180.0)).is_empty());
+        assert!(state.after_preheat.is_some());
+
+        // The cook stage starts at the preheat's 180: its own 200 goes back.
+        let effects = report_stage(&mut state, 1, 180.0);
+        assert!(matches!(
+            sent_in(&effects).as_slice(),
+            [OvenControl::SetTemperatureBulbs { mode, celsius }] if mode == "dry" && *celsius == 200.0
+        ));
+        let name = state.pending.controls.last().map(|(_, n)| *n);
+        assert_eq!(name, Some("temperature (after preheat)"));
+        assert!(state.after_preheat.is_none());
+        // Only once.
+        assert!(sent_in(&report_stage(&mut state, 1, 180.0)).is_empty());
+    }
+
+    #[test]
+    fn a_next_stage_already_on_its_setpoint_is_left_alone() {
+        let mut state = cooking_on(&["preheat", "cook"], 0);
+        sent_controls(&mut state, ControlRequest::Temperature { celsius: 180.0 });
+        assert!(sent_in(&report_stage(&mut state, 1, 200.0)).is_empty());
+        assert!(state.after_preheat.is_none());
+    }
+
+    #[test]
+    fn a_mode_switch_mid_preheat_keeps_the_next_stages_setpoint() {
+        // Preheat at 220, cook stage at 80, both dry with steam; to wet with
+        // no setpoint: the preheat runs wet 100, the cook stage wet 80.
+        let mut state = with_steam_on(cooking_on(&["preheat", "cook"], 0));
+        let raw = &mut state.oven_cook.as_mut().unwrap().raw_stages;
+        raw[0] = stages::with_temperature(&raw[0], 220.0);
+        raw[1] = stages::with_temperature(&raw[1], 80.0);
+        sent_controls(
+            &mut state,
+            ControlRequest::Mode {
+                mode: "wet".into(),
+                celsius: None,
+            },
+        );
+        let after = state.after_preheat.clone().expect("recorded");
+        assert_eq!((after.mode.as_str(), after.celsius), ("wet", 80.0));
+    }
+
+    #[test]
+    fn elements_and_timer_edits_record_nothing_to_restore() {
+        let mut state = cooking_on(&["preheat", "cook"], 0);
+        sent_controls(&mut state, ControlRequest::Timer { secs: 90 });
+        sent_controls(
+            &mut state,
+            ControlRequest::Elements {
+                top: true,
+                rear: false,
+                bottom: false,
+            },
+        );
+        assert!(state.after_preheat.is_none());
+    }
+
+    #[test]
+    fn a_stopped_cook_forgets_the_setpoint_to_restore() {
+        let mut state = cooking_on(&["preheat", "cook"], 0);
+        sent_controls(&mut state, ControlRequest::Temperature { celsius: 180.0 });
+        let mut idle = state.status.clone().unwrap();
+        idle.mode = "idle".into();
+        idle.active_stage_index = None;
+        let effects = apply_apo_state(&mut state, idle);
+        assert!(state.after_preheat.is_none());
+        assert!(!sent_in(&effects)
+            .iter()
+            .any(|c| matches!(c, OvenControl::SetTemperatureBulbs { .. })));
     }
 
     #[test]
