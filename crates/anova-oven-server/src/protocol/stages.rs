@@ -298,16 +298,31 @@ pub fn stage_steam_pct(raw: &serde_json::Value) -> f32 {
 /// vide cooks at.
 pub const WET_BULB_HUMIDITY_PCT: f32 = 100.0;
 
+/// The steam for a cook, or a stage, with steam on that switches from
+/// `old_mode` to `new_mode` bulb, in the new mode's steam mode. Steam
+/// percentage and relative humidity aren't the same scale, so dry → wet takes
+/// [`WET_BULB_HUMIDITY_PCT`] whatever the old number (`pct`); wet → dry keeps
+/// the number as a steam percentage, if it's known. `None` = nothing to
+/// change: the bulb is the same, or wet → dry with no number.
+pub fn switched_steam_pct(old_mode: &str, new_mode: &str, pct: Option<f32>) -> Option<f32> {
+    if old_mode == new_mode {
+        None
+    } else if new_mode == "wet" {
+        Some(WET_BULB_HUMIDITY_PCT)
+    } else {
+        pct.filter(|p| *p > 0.0)
+    }
+}
+
 /// An oven stage switched to `mode` bulb at `celsius`. Its steam moves to
-/// the new mode's steam mode. Steam percentage and relative humidity aren't
-/// the same scale, so dry → wet takes [`WET_BULB_HUMIDITY_PCT`], not the
-/// old number; wet → dry keeps the number as a steam percentage.
+/// the new mode's steam mode (see [`switched_steam_pct`]).
 pub fn with_bulbs_mode(raw: &serde_json::Value, mode: &str, celsius: f32) -> serde_json::Value {
     let mut stage = raw.clone();
     stage["temperatureBulbs"]["mode"] = mode.into();
     stage["temperatureBulbs"][mode]["setpoint"] = setpoint_json(celsius);
+    let old_mode = if is_wet_bulb(raw) { "wet" } else { "dry" };
     let pct = match stage_steam_pct(raw) {
-        p if p > 0.0 && mode == "wet" && !is_wet_bulb(raw) => WET_BULB_HUMIDITY_PCT,
+        p if p > 0.0 => switched_steam_pct(old_mode, mode, Some(p)).unwrap_or(p),
         p => p,
     };
     if let Some(sg) = steam_generators_json(mode, pct) {

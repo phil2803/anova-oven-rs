@@ -142,29 +142,6 @@ impl ControlRequest {
             ControlRequest::Descale => "descale",
         }
     }
-
-    /// The name used in `command_failed` events for the part of this control
-    /// that goes to a running preheat (see `state_machine::Controls`), so it
-    /// can be told apart from the stage update sent with it.
-    pub fn preheat_name(&self) -> &'static str {
-        match self {
-            ControlRequest::Temperature { .. } => "temperature (preheat)",
-            ControlRequest::Elements { .. } => "elements (preheat)",
-            ControlRequest::Steam { .. } => "steam (preheat)",
-            ControlRequest::Mode { .. } => "mode (preheat)",
-            // Nothing else changes a running preheat directly.
-            other => other.name(),
-        }
-    }
-
-    /// The name used in `command_failed` events for the steam sent with a
-    /// switch of bulb mode on a cook stage (see `state_machine::Controls`).
-    pub fn steam_name(&self) -> &'static str {
-        match self {
-            ControlRequest::Mode { .. } => "mode (steam)",
-            other => other.name(),
-        }
-    }
 }
 
 /// What a client asks of the running cook.
