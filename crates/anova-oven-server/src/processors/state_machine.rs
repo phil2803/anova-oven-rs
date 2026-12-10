@@ -313,7 +313,11 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
         }
         StateMachineCommand::Control { request, reply } => {
             let (result, effects) = match control(state, &request) {
-                Ok(Controls { preheat, control }) => {
+                Ok(Controls {
+                    preheat,
+                    control,
+                    steam,
+                }) => {
                     info!(target: "sm", request = ?request, "sending control");
                     // During a preheat, the changes to the running preheat go
                     // first, tracked under their own name so that a failure
@@ -330,6 +334,9 @@ pub fn reduce_command(state: &mut SmState, cmd: StateMachineCommand) -> CommandO
                         state.descale_sent = Some((request_id.clone(), Instant::now()));
                     }
                     effects.push(effect);
+                    if let Some(steam) = steam {
+                        effects.push(send_control(state, request.steam_name(), steam));
+                    }
                     (Ok(()), effects)
                 }
                 Err(e) => (Err(e), Vec::new()),
@@ -668,6 +675,10 @@ struct Controls {
     /// The command itself. During a preheat, the edited stages, for when
     /// the preheat ends.
     control: OvenControl,
+    /// Sent after `control` on a cook stage: the steam that goes with a
+    /// switch of bulb mode, in the new mode's steam mode (see
+    /// [`stages::with_bulbs_mode`]). During a preheat it's in `preheat`.
+    steam: Option<OvenControl>,
 }
 
 impl From<OvenControl> for Controls {
@@ -675,6 +686,7 @@ impl From<OvenControl> for Controls {
         Controls {
             preheat: Vec::new(),
             control,
+            steam: None,
         }
     }
 }
@@ -759,6 +771,7 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<Controls, SmErro
             control: edit_stages(cook, active..=active, |s| {
                 stages::with_temperature(s, *celsius)
             }),
+            steam: None,
         }),
         ControlRequest::Temperature { celsius } => Ok(OvenControl::SetTemperatureBulbs {
             mode: status.temperature_bulbs_mode.clone(),
@@ -790,6 +803,7 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<Controls, SmErro
             control: edit_stages(cook, active..=active + 1, |s| {
                 stages::with_elements(s, *top, *rear, *bottom)
             }),
+            steam: None,
         }),
         ControlRequest::Elements { top, rear, bottom } => Ok(OvenControl::SetHeatingElements {
             payload: stages::heating_elements_payload(*top, *rear, *bottom),
@@ -819,6 +833,7 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<Controls, SmErro
                     control: edit_stages(cook, active..=active + 1, |s| {
                         stages::with_steam(s, *pct)
                     }),
+                    steam: None,
                 })
             } else {
                 Ok(now.into())
@@ -894,14 +909,34 @@ fn control(state: &SmState, request: &ControlRequest) -> Result<Controls, SmErro
                 Ok(Controls {
                     preheat: now,
                     control: update_cook_stages(&raw),
+                    steam: None,
                 })
             } else {
                 let celsius = celsius.or(current.map(keep)).ok_or_else(no_setpoint)?;
-                Ok(OvenControl::SetTemperatureBulbs {
-                    mode: mode.clone(),
-                    celsius,
-                }
-                .into())
+                // Steam on and the bulb switched: the steam moves to the new
+                // bulb's steam mode, as a preheat's does, or the cook would run
+                // dry bulb on relative humidity (or wet on a steam percentage).
+                let pct = match status.steam_target_pct {
+                    Some(p) if p > 0.0 && status.steam_generator_mode != "idle" => {
+                        if mode == "wet" {
+                            stages::WET_BULB_HUMIDITY_PCT
+                        } else {
+                            p
+                        }
+                    }
+                    _ => 0.0,
+                };
+                let switched = *mode != status.temperature_bulbs_mode;
+                Ok(Controls {
+                    preheat: Vec::new(),
+                    control: OvenControl::SetTemperatureBulbs {
+                        mode: mode.clone(),
+                        celsius,
+                    },
+                    steam: (switched && pct > 0.0).then(|| OvenControl::SetSteamGenerators {
+                        payload: stages::steam_generators_payload(mode, pct),
+                    }),
+                })
             }
         }
         ControlRequest::AtEnd { .. } => {
@@ -2490,6 +2525,84 @@ mod tests {
                 ),
                 (OvenControl::UpdateCookStages { .. }, "temperature")
             ]
+        ));
+    }
+
+    #[test]
+    fn a_cook_stage_mode_switch_moves_the_steam_too() {
+        // Dry at 30 % steam, switched to wet: bulbs, then the wet bulb's
+        // humidity.
+        let mut state = with_steam_on(cooking_on(&["cook"], 0));
+        state.status.as_mut().unwrap().steam_target_pct = Some(30.0);
+        let sent = sent_controls(
+            &mut state,
+            ControlRequest::Mode {
+                mode: "wet".into(),
+                celsius: Some(65.0),
+            },
+        );
+        let [(OvenControl::SetTemperatureBulbs { mode, .. }, "mode"), (OvenControl::SetSteamGenerators { payload }, "mode (steam)")] =
+            sent.as_slice()
+        else {
+            panic!("expected bulbs, then steam; got {sent:?}");
+        };
+        assert_eq!(mode, "wet");
+        assert_eq!(payload["mode"], "relative-humidity");
+        assert_eq!(
+            payload["relativeHumidity"]["setpoint"],
+            stages::WET_BULB_HUMIDITY_PCT
+        );
+
+        // Wet at 100 % RH, switched to dry: the number, as a percentage.
+        let mut state = with_steam_on(cooking_on(&["cook"], 0));
+        let status = state.status.as_mut().unwrap();
+        status.temperature_bulbs_mode = "wet".into();
+        status.steam_generator_mode = "relative-humidity".into();
+        status.steam_target_pct = Some(100.0);
+        let sent = sent_controls(
+            &mut state,
+            ControlRequest::Mode {
+                mode: "dry".into(),
+                celsius: Some(180.0),
+            },
+        );
+        let [(OvenControl::SetTemperatureBulbs { .. }, _), (OvenControl::SetSteamGenerators { payload }, _)] =
+            sent.as_slice()
+        else {
+            panic!("expected bulbs, then steam; got {sent:?}");
+        };
+        assert_eq!(payload["mode"], "steam-percentage");
+        assert_eq!(payload["steamPercentage"]["setpoint"], 100.0);
+    }
+
+    #[test]
+    fn a_cook_stage_mode_change_sends_no_steam_unless_needed() {
+        // Steam off: only the bulbs.
+        let mut state = cooking_on(&["cook"], 0);
+        let sent = sent_controls(
+            &mut state,
+            ControlRequest::Mode {
+                mode: "dry".into(),
+                celsius: Some(150.0),
+            },
+        );
+        assert!(matches!(
+            sent.as_slice(),
+            [(OvenControl::SetTemperatureBulbs { .. }, "mode")]
+        ));
+        // Same bulb, steam on: the steam is already in the right mode.
+        let mut state = with_steam_on(cooking_on(&["cook"], 0));
+        state.status.as_mut().unwrap().steam_target_pct = Some(30.0);
+        let sent = sent_controls(
+            &mut state,
+            ControlRequest::Mode {
+                mode: "dry".into(),
+                celsius: Some(150.0),
+            },
+        );
+        assert!(matches!(
+            sent.as_slice(),
+            [(OvenControl::SetTemperatureBulbs { .. }, "mode")]
         ));
     }
 

@@ -156,6 +156,15 @@ impl ControlRequest {
             other => other.name(),
         }
     }
+
+    /// The name used in `command_failed` events for the steam sent with a
+    /// switch of bulb mode on a cook stage (see `state_machine::Controls`).
+    pub fn steam_name(&self) -> &'static str {
+        match self {
+            ControlRequest::Mode { .. } => "mode (steam)",
+            other => other.name(),
+        }
+    }
 }
 
 /// What a client asks of the running cook.
