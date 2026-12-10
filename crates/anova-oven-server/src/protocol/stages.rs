@@ -381,12 +381,12 @@ pub fn start_stages_json(stages: &[anova_oven_api::Stage]) -> Vec<serde_json::Va
             // Only emit `steamGenerators` when the stage actually uses steam.
             // The iOS app omits it for 0%-steam stages; including it forces a
             // steam-mode reconfiguration that the oven does not expect on e.g.
-            // a dry preheat.
-            if stage.steam_pct > 0.0 {
-                stage_obj["steamGenerators"] = serde_json::json!({
-                    "mode": "steam-percentage",
-                    "steamPercentage": { "setpoint": stage.steam_pct }
-                });
+            // a dry preheat. A wet-bulb (sous vide) stage steams to a relative
+            // humidity, as a cook switched to wet bulb mid-cook does, not by
+            // steam percentage.
+            let bulbs_mode = stage.temperature_bulbs_mode.as_deref().unwrap_or("dry");
+            if let Some(sg) = steam_generators_json(bulbs_mode, stage.steam_pct) {
+                stage_obj["steamGenerators"] = sg;
             }
 
             if let Some(duration) = stage.duration_secs {
@@ -471,8 +471,8 @@ pub fn update_cook_stages_json(
 #[cfg(test)]
 mod tests {
     use super::{
-        restore_end_flags, setpoint_celsius, stage_from_json, with_bulbs_mode, with_steam,
-        WET_BULB_HUMIDITY_PCT,
+        restore_end_flags, setpoint_celsius, stage_from_json, start_stages_json, with_bulbs_mode,
+        with_steam, WET_BULB_HUMIDITY_PCT,
     };
 
     #[test]
@@ -546,5 +546,32 @@ mod tests {
         let back = with_bulbs_mode(&wet, "dry", 180.0);
         assert_eq!(back["steamGenerators"]["mode"], "steam-percentage");
         assert_eq!(back["steamGenerators"]["steamPercentage"]["setpoint"], 80.0);
+    }
+
+    #[test]
+    fn a_start_steams_a_wet_bulb_stage_to_a_relative_humidity() {
+        let stages: Vec<anova_oven_api::Stage> = serde_json::from_value(serde_json::json!([
+            { "kind": "preheat", "temperature_c": 60.0, "temperature_bulbs_mode": "wet",
+              "steam_pct": 100.0, "fan_speed": 100 },
+            { "kind": "cook", "temperature_c": 180.0, "temperature_bulbs_mode": "dry",
+              "steam_pct": 30.0, "fan_speed": 100 },
+            { "kind": "cook", "temperature_c": 180.0, "steam_pct": 0.0, "fan_speed": 100 },
+        ]))
+        .unwrap();
+        let json = start_stages_json(&stages);
+        assert_eq!(json[0]["steamGenerators"]["mode"], "relative-humidity");
+        assert_eq!(
+            json[0]["steamGenerators"]["relativeHumidity"]["setpoint"],
+            100.0
+        );
+        assert_eq!(json[1]["steamGenerators"]["mode"], "steam-percentage");
+        assert_eq!(
+            json[1]["steamGenerators"]["steamPercentage"]["setpoint"],
+            30.0
+        );
+        // No steam: left out, as the iOS app does.
+        assert!(json[2].get("steamGenerators").is_none());
+        // Read back as the oven echoes it, the steam is the same.
+        assert_eq!(stage_from_json(&json[0]).steam_pct, 100.0);
     }
 }
